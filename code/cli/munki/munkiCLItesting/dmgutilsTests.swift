@@ -49,6 +49,28 @@ struct dmgutilsTests {
         #expect(dmgHasSLA(dmgPath) == false)
     }
 
+    @Test func dmgIsWritableReturnsFalseForReadOnlyDMGs() async throws {
+        // Ensure read-only disk images are detected as such
+        for dmgName in ["hfs_with_eula.dmg", "hfs_no_eula.dmg", "apfs_with_eula.dmg", "apfs_no_eula.dmg"] {
+            let dmgPath = try #require(
+                TestingResource.path(for: dmgName),
+                "Could not get path for \(dmgName)"
+            )
+            #expect(dmgIsWritable(dmgPath) == false)
+        }
+    }
+
+    @Test func dmgIsWritableReturnsTrueForReadWriteDMGs() async throws {
+        // Ensure writable disk images are detected as such
+        for dmgName in ["hfs_rw.dmg", "apfs_rw.dmg"] {
+            let dmgPath = try #require(
+                TestingResource.path(for: dmgName),
+                "Could not get path for \(dmgName)"
+            )
+            #expect(dmgIsWritable(dmgPath) == true)
+        }
+    }
+
     @Test func mountDmgs() async throws {
         // test we can mount disk images in HFS+ and APFS formats,
         // with and without EULAs

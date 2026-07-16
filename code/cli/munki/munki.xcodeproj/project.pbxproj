@@ -166,6 +166,8 @@
 		C05198F430096A700037F084 /* hfs_with_eula.dmg in Resources */ = {isa = PBXBuildFile; fileRef = C05198F130096A700037F084 /* hfs_with_eula.dmg */; };
 		C05198F530096A700037F084 /* apfs_no_eula.dmg in Resources */ = {isa = PBXBuildFile; fileRef = C05198EE30096A700037F084 /* apfs_no_eula.dmg */; };
 		C05198F730096AAB0037F084 /* dmgutilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05198F630096AAB0037F084 /* dmgutilsTests.swift */; };
+		C05198F9300978120037F084 /* hfs_rw.dmg in Resources */ = {isa = PBXBuildFile; fileRef = C05198F8300978120037F084 /* hfs_rw.dmg */; };
+		C05198FB3009784D0037F084 /* apfs_rw.dmg in Resources */ = {isa = PBXBuildFile; fileRef = C05198FA3009784D0037F084 /* apfs_rw.dmg */; };
 		C058EEE32DCA8D8D002775E0 /* munkilog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07074DB2C33AE5F00B86310 /* munkilog.swift */; };
 		C058EF1E2DCD041A002775E0 /* RepoProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = C058EF1D2DCD041A002775E0 /* RepoProtocol.swift */; };
 		C058EF1F2DCD041A002775E0 /* RepoProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = C058EF1D2DCD041A002775E0 /* RepoProtocol.swift */; };
@@ -793,6 +795,8 @@
 		C05198F030096A700037F084 /* hfs_no_eula.dmg */ = {isa = PBXFileReference; lastKnownFileType = file; path = hfs_no_eula.dmg; sourceTree = "<group>"; };
 		C05198F130096A700037F084 /* hfs_with_eula.dmg */ = {isa = PBXFileReference; lastKnownFileType = file; path = hfs_with_eula.dmg; sourceTree = "<group>"; };
 		C05198F630096AAB0037F084 /* dmgutilsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = dmgutilsTests.swift; sourceTree = "<group>"; };
+		C05198F8300978120037F084 /* hfs_rw.dmg */ = {isa = PBXFileReference; lastKnownFileType = file; path = hfs_rw.dmg; sourceTree = "<group>"; };
+		C05198FA3009784D0037F084 /* apfs_rw.dmg */ = {isa = PBXFileReference; lastKnownFileType = file; path = apfs_rw.dmg; sourceTree = "<group>"; };
 		C05764AB2DD57C4800FEF66A /* managedsoftwareupdate.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = managedsoftwareupdate.entitlements; sourceTree = "<group>"; };
 		C05764AE2DD57CF500FEF66A /* repoclean.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = repoclean.entitlements; sourceTree = "<group>"; };
 		C05764AF2DD57CF800FEF66A /* iconimporter.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iconimporter.entitlements; sourceTree = "<group>"; };
@@ -1401,6 +1405,8 @@
 		C0AD96172F3E58D80029A293 /* fixtures */ = {
 			isa = PBXGroup;
 			children = (
+				C05198FA3009784D0037F084 /* apfs_rw.dmg */,
+				C05198F8300978120037F084 /* hfs_rw.dmg */,
 				C05198EE30096A700037F084 /* apfs_no_eula.dmg */,
 				C05198EF30096A700037F084 /* apfs_with_eula.dmg */,
 				C05198F030096A700037F084 /* hfs_no_eula.dmg */,
@@ -1968,10 +1974,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0AD962C2F3E58D80029A293 /* munki_client.pem in Resources */,
+				C05198F9300978120037F084 /* hfs_rw.dmg in Resources */,
 				C0AD962D2F3E58D80029A293 /* test_info.plist in Resources */,
 				C05198F230096A700037F084 /* apfs_with_eula.dmg in Resources */,
 				C05198F330096A700037F084 /* hfs_no_eula.dmg in Resources */,
 				C05198F430096A700037F084 /* hfs_with_eula.dmg in Resources */,
+				C05198FB3009784D0037F084 /* apfs_rw.dmg in Resources */,
 				C05198F530096A700037F084 /* apfs_no_eula.dmg in Resources */,
 				C0AD962E2F3E58D80029A293 /* test_manifest.plist in Resources */,
 			);
