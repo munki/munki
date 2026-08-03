@@ -8,15 +8,11 @@
 // this is a temporary target to use to test things
 
 import Foundation
-import AppKit
+import Cocoa
 
-DisplayOptions.verbose = 10
-
-let logger = DisplayAndLog.main
-logger.level = 4
-
-logger.debug("test debug message")
-logger.detail("test detail message")
-logger.info("test info message")
-logger.warning("test warning message")
-logger.error("test error message")
+let dmgPath = "/Users/Shared/code/diskimage_experiments/hfs_with_eula.dmg"
+print(dmgHasSLA(dmgPath))
+let mountPoint = try mountdmg(dmgPath)
+print(mountPoint)
+print(try FileManager.default.contentsOfDirectory(atPath: mountPoint))
+try unmountdmg(mountPoint)

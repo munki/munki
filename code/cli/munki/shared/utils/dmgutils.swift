@@ -42,18 +42,45 @@ func hdiutilData(arguments: [String], stdIn: String = "") throws -> PlistDict {
     return PlistDict()
 }
 
+/// Runs a diskutil command on a dmg and attempts to return a plist data structure
+func diskutilData(arguments: [String], stdIn: String = "") throws -> PlistDict {
+    var args = arguments
+    if !args.contains("-plist") {
+        args.append("-plist")
+    }
+    let results = runCLI("/usr/sbin/diskutil", arguments: args, stdIn: stdIn)
+    if results.exitcode != 0 {
+        throw MunkiError("diskutil error \(results.error) with arguments \(arguments)")
+    }
+    let (plistStr, _) = parseFirstPlist(fromString: results.output)
+    if !plistStr.isEmpty {
+        do {
+            if let plist = try readPlist(fromString: plistStr) as? PlistDict {
+                return plist
+            }
+        } catch {
+            return PlistDict()
+        }
+    }
+    return PlistDict()
+}
+
 /// Runs hdiutil imageinfo on a dmg and returns a plist data structure
 func dmgImageInfo(_ dmgPath: String) throws -> PlistDict {
-    return try hdiutilData(arguments: ["imageinfo", dmgPath])
+    if #available(macOS 26, *) {
+        return try diskutilData(arguments: ["image", "info", dmgPath])
+    } else {
+        return try hdiutilData(arguments: ["imageinfo", dmgPath])
+    }
 }
 
 /// Attempts to determine if the given disk image is writable
 func dmgIsWritable(_ dmgPath: String) -> Bool {
     guard let imageInfo = try? dmgImageInfo(dmgPath) else { return false }
     if let format = imageInfo["Format"] as? String {
-        if ["UDSB", "UDSP", "UDRW", "RdWr"].contains(format) {
-            return true
-        }
+        return ["UDSB", "UDSP", "UDRW", "RdWr"].contains(format)
+    } else if let formatDescription = imageInfo["Format Description"] as? String {
+        return formatDescription.contains("read-write")
     }
     return false
 }
