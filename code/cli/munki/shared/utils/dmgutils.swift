@@ -45,8 +45,8 @@ func hdiutilData(arguments: [String], stdIn: String = "") throws -> PlistDict {
 /// Runs a diskutil command on a dmg and attempts to return a plist data structure
 func diskutilData(arguments: [String], stdIn: String = "") throws -> PlistDict {
     var args = arguments
-    if !args.contains("-plist") {
-        args.append("-plist")
+    if !args.contains("--plist") {
+        args.append("--plist")
     }
     let results = runCLI("/usr/sbin/diskutil", arguments: args, stdIn: stdIn)
     if results.exitcode != 0 {
@@ -88,6 +88,12 @@ func dmgIsWritable(_ dmgPath: String) -> Bool {
 /// Returns true if dmg has a Software License Agreement.
 /// These dmgs normally cannot be attached without user intervention
 func dmgHasSLA(_ dmgPath: String) -> Bool {
+    if #available(macOS 26, *) {
+        // due to a bug in diskutil image info in macOS 26 and macOS 27
+        // we can't actually get this information if there is a SLA/EULA
+        // so safest to just return true to try to bypass the SLA
+        return true
+    }
     guard let imageInfo = try? dmgImageInfo(dmgPath) else { return false }
     if let properties = imageInfo["Properties"] as? PlistDict {
         if let hasSLA = properties["Software License Agreement"] as? Bool {
@@ -196,8 +202,10 @@ func mountdmg(_ dmgPath: String,
 {
     let dmgName = (dmgPath as NSString).lastPathComponent
 
-    if useExistingMounts, let currentMountPoint = mountPointForDiskImage(dmgPath) {
-        return currentMountPoint
+    if #unavailable(macOS 26) {
+        if useExistingMounts, let currentMountPoint = mountPointForDiskImage(dmgPath) {
+            return currentMountPoint
+        }
     }
 
     // attempt to mount the dmg
@@ -205,17 +213,32 @@ func mountdmg(_ dmgPath: String,
     if dmgHasSLA(dmgPath) {
         stdIn = "Y\n"
     }
-    var arguments = ["attach", dmgPath, "-nobrowse"]
-    if randomMountpoint {
-        arguments += ["-mountRandom", "/tmp"]
+    var arguments = [String]()
+    let plistData: PlistDict
+    if #unavailable(macOS 26) {
+        arguments = ["attach", dmgPath, "-nobrowse"]
+        if randomMountpoint {
+            arguments += ["-mountRandom", "/tmp"]
+        }
+        if useShadow {
+            arguments.append("-shadow")
+        }
+        if skipVerification {
+            arguments.append("-noverify")
+        }
+        plistData = try hdiutilData(arguments: arguments, stdIn: stdIn)
+    } else {
+        arguments = ["image", "attach", dmgPath, "--nobrowse"]
+        if randomMountpoint {
+            if let mountDir = TempDir.shared.makeTempDir() {
+                arguments += ["--mountPoint", mountDir]
+            }
+        }
+        if useShadow {
+            arguments.append("--shadow")
+        }
+        plistData = try diskutilData(arguments: arguments, stdIn: stdIn)
     }
-    if useShadow {
-        arguments.append("-shadow")
-    }
-    if skipVerification {
-        arguments.append("-noverify")
-    }
-    let plistData = try hdiutilData(arguments: arguments, stdIn: stdIn)
     if let systemEntities = plistData["system-entities"] as? [PlistDict] {
         for entity in systemEntities {
             if let mountPoint = entity["mount-point"] as? String {
@@ -228,14 +251,27 @@ func mountdmg(_ dmgPath: String,
 
 /// Unmounts the dmg at mountpoint
 func unmountdmg(_ mountpoint: String) throws {
-    var arguments = ["detach", mountpoint]
-    let results = runCLI("/usr/bin/hdiutil", arguments: arguments)
-    if results.exitcode != 0 {
-        // regular unmount failed; try to force unmount
-        arguments.append("-force")
+    if #unavailable(macOS 26) {
+        var arguments = ["detach", mountpoint]
         let results = runCLI("/usr/bin/hdiutil", arguments: arguments)
         if results.exitcode != 0 {
-            throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
+            // regular unmount failed; try to force unmount
+            arguments.append("-force")
+            let results = runCLI("/usr/bin/hdiutil", arguments: arguments)
+            if results.exitcode != 0 {
+                throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
+            }
+        }
+    } else {
+        var arguments = ["eject", mountpoint]
+        let results = runCLI("/usr/sbin/diskutil", arguments: arguments)
+        if results.exitcode != 0 {
+            // regular unmount failed; try to force unmount
+            arguments = ["eject", "force", mountpoint]
+            let results = runCLI("/usr/sbin/diskutil", arguments: arguments)
+            if results.exitcode != 0 {
+                throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
+            }
         }
     }
 }
