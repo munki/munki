@@ -288,15 +288,6 @@ func runCLI(_ tool: String,
         }
     }
     let inputPipe = Pipe()
-    inputPipe.fileHandleForWriting.writeabilityHandler = { fh in
-        if !stdIn.isEmpty {
-            if let data = stdIn.data(using: .utf8) {
-                fh.write(data)
-            }
-        }
-        try? fh.close()
-        fh.writeabilityHandler = nil
-    }
     task.standardOutput = outputPipe
     task.standardError = errorPipe
     task.standardInput = inputPipe
@@ -305,8 +296,21 @@ func runCLI(_ tool: String,
         try task.run()
     } catch {
         // task didn't launch
+        outputPipe.fileHandleForReading.readabilityHandler = nil
+        errorPipe.fileHandleForReading.readabilityHandler = nil
         results.exitcode = -1
         return results
+    }
+    // Only start feeding stdin once the process exists. Attaching this earlier lets the handler close the pipe
+    // before the launch, which crashes on Linux when the executable is missing.
+    inputPipe.fileHandleForWriting.writeabilityHandler = { fh in
+        if !stdIn.isEmpty {
+            if let data = stdIn.data(using: .utf8) {
+                fh.write(data)
+            }
+        }
+        try? fh.close()
+        fh.writeabilityHandler = nil
     }
     // task.waitUntilExit()
     while task.isRunning {
