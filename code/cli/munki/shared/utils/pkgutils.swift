@@ -18,6 +18,9 @@
 //  limitations under the License.
 
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// Queries a package and returns restart info
 func getPkgRestartInfo(_ pkgpath: String) throws -> PlistDict {
