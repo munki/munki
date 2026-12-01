@@ -53,7 +53,7 @@ func createPkgInfoFromPkg(_ pkgpath: String,
         if !pathIsDirectory(pkgpath) {
             // generate and add installer_item_size
             if let attributes = try? FileManager.default.attributesOfItem(atPath: pkgpath) {
-                let filesize = (attributes as NSDictionary).fileSize()
+                let filesize = ((attributes[.size] as? NSNumber)?.uint64Value ?? 0)
                 info["installer_item_size"] = Int(filesize / 1024)
             }
             info["installer_item_hash"] = sha256hash(file: pkgpath)
@@ -339,14 +339,16 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
         info["uninstallable"] = true
         info["uninstall_method"] = "remove_copied_items"
 
-        // Should we add extra info for a stage_os_installer item?
-        if pathIsInstallMacOSApp(itempath),
-           options.type.installerType == nil || options.type.installerType == .stage_os_installer
-        {
-            let additionalInfo = try makeStageOSInstallerPkgInfo(itempath)
-            // merge the additionalPkgInfo, giving it priority
-            info.merge(additionalInfo) { _, second in second }
-        }
+        #if os(macOS)
+            // Should we add extra info for a stage_os_installer item?
+            if pathIsInstallMacOSApp(itempath),
+               options.type.installerType == nil || options.type.installerType == .stage_os_installer
+            {
+                let additionalInfo = try makeStageOSInstallerPkgInfo(itempath)
+                // merge the additionalPkgInfo, giving it priority
+                info.merge(additionalInfo) { _, second in second }
+            }
+        #endif
     }
 
     return info
@@ -398,7 +400,7 @@ func createPkgInfoFromDmg(_ dmgpath: String,
     if !info.isEmpty {
         // generate and add installer_item_size
         if let attributes = try? FileManager.default.attributesOfItem(atPath: dmgpath) {
-            let filesize = (attributes as NSDictionary).fileSize()
+            let filesize = ((attributes[.size] as? NSNumber)?.uint64Value ?? 0)
             info["installer_item_size"] = Int(filesize / 1024)
         }
         info["installer_item_hash"] = sha256hash(file: dmgpath)
@@ -538,7 +540,7 @@ func makepkginfo(_ filepath: String?,
 
             pkginfo["uninstaller_item_hash"] = sha256hash(file: uninstalleritem)
             if let attributes = try? FileManager.default.attributesOfItem(atPath: uninstalleritem) {
-                let filesize = (attributes as NSDictionary).fileSize()
+                let filesize = ((attributes[.size] as? NSNumber)?.uint64Value ?? 0)
                 pkginfo["uninstaller_item_size"] = Int(filesize / 1024)
             }
         }
