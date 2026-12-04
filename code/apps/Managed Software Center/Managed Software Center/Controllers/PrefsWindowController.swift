@@ -62,7 +62,7 @@ class PrefsWindowController: NSWindowController, NSWindowDelegate {
 
         // use localized strings from Localizable.strings instead
         // of having to generate a bunch of PrefsWindows.strings files
-        updateNotificationTimesCheckbox.title = NSLocalizedString(
+        updateNotificationTimesCheckbox.title = MSCLocalizedString(
             "Restrict update notifications to selected hours",
             comment: "Restrict update notifications checkbox label"
         )

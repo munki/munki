@@ -49,26 +49,26 @@ class MSCAlertController: NSObject {
         }
         let timeUntilLogout = Int(logoutTime!.timeIntervalSinceNow / 60)
         var infoText = ""
-        let moreText = NSLocalizedString(
+        let moreText = MSCLocalizedString(
             "All pending updates will be installed. Unsaved work will be lost." +
             "\nYou may avoid the forced logout by logging out now.",
             comment: "Forced Logout warning detail")
         if timeUntilLogout > 55 {
             msc_log("user", "forced_logout_warning_initial")
-            let formatString = NSLocalizedString(
+            let formatString = MSCLocalizedString(
                 "A logout will be forced at approximately %@.",
                 comment: "Logout warning string when logout is an hour or more away") as NSString
             let deadlineStr = stringFromDate(logoutTime!)
             infoText = NSString(format: formatString, deadlineStr) as String + "\n" + moreText
         } else if timeUntilLogout > 0 {
             msc_log("user", "forced_logout_warning_\(timeUntilLogout)")
-            let formatString = NSLocalizedString(
+            let formatString = MSCLocalizedString(
                 "A logout will be forced in less than %@ minutes.",
                 comment: "Logout warning string when logout is in < 60 minutes") as NSString
             infoText = NSString(format: formatString, NSNumber.init(value: timeUntilLogout)) as String + "\n" + moreText
         } else {
             msc_log("user", "forced_logout_warning_final")
-            infoText = NSLocalizedString(
+            infoText = MSCLocalizedString(
                 "A logout will be forced in less than a minute.\n" +
                 "All pending updates will be installed. Unsaved work will be lost.",
                 comment: "Logout warning string when logout is in less than a minute")
@@ -78,11 +78,11 @@ class MSCAlertController: NSObject {
             mainWindow.endSheet(attachedSheet, returnCode: .cancel)
         }
         let alert = NSAlert()
-        alert.messageText =  NSLocalizedString(
+        alert.messageText =  MSCLocalizedString(
             "Forced Logout for Mandatory Install", comment: "Forced Logout title text")
         alert.informativeText = infoText
-        let ok_btn_title = NSLocalizedString("OK", comment: "OK button title")
-        let logout_btn_title = NSLocalizedString(
+        let ok_btn_title = MSCLocalizedString("OK", comment: "OK button title")
+        let logout_btn_title = MSCLocalizedString(
             "Log out and update now", comment: "Logout and Update Now button text")
         if timeUntilLogout > 5 {
             // Display OK and Logout buttons
@@ -147,14 +147,14 @@ class MSCAlertController: NSObject {
             return
         }
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString(
             "Important Apple Updates", comment: "Apple Software Updates Pending title")
-        alert.addButton(withTitle: NSLocalizedString("Install now", comment: "Install now button title"))
+        alert.addButton(withTitle: MSCLocalizedString("Install now", comment: "Install now button title"))
         if skipAction == "quit" {
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Quit", comment: "Quit button title"))
         } else {
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Skip Apple updates", comment: "Skip Apple updates button title"))
         }
         if let icon_path = findSoftwareUpdateIconPath(),
@@ -165,7 +165,7 @@ class MSCAlertController: NSObject {
         if isAppleSilicon() && !currentUserIsVolumeOwner() {
             // tell user they cannot install the updates
             msc_log("MSC", "apple_updates_user_cannot_install_not_volume_owner")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "Your user account is not an owner of the current startup volume.\n" +
                 "You cannot install Apple Software Updates at this time.\n\n" +
                 "Contact your systems administrator.",
@@ -175,7 +175,7 @@ class MSCAlertController: NSObject {
         } else if !userIsAdmin() && userMustBeAdminToInstallAppleUpdates() {
             // tell user they cannot install the updates
             msc_log("user", "apple_updates_user_cannot_install_not_admin")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "Your administrator has restricted installation of these updates. Contact your administrator for assistance.",
                 comment: "Apple Software Updates Unable detail")
             // disable install now button
@@ -183,7 +183,7 @@ class MSCAlertController: NSObject {
         } else {
             // prompt user to install using System Preferences/System Settings
             msc_log("user", "apple_updates_pending")
-            let format_str = NSLocalizedString(
+            let format_str = MSCLocalizedString(
                 "You must install these updates using %@.",
                 comment: "Apple Software Updates Pending detail")
             alert.informativeText = NSString(
@@ -310,12 +310,12 @@ class MSCAlertController: NSObject {
             return
         }
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString(
             "Additional Pending Updates", comment: "Additional Pending Updates title")
-        alert.informativeText = NSLocalizedString(
+        alert.informativeText = MSCLocalizedString(
             "There are additional pending updates to install or remove.",
             comment: "Additional Pending Updates detail")
-        alert.addButton(withTitle: NSLocalizedString("OK", comment: "OK button title"))
+        alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
         alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
             // do nothing
         })
@@ -330,19 +330,19 @@ class MSCAlertController: NSObject {
             return
         }
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString(
             "Low data connection detected",
             comment: "Download Anyway alert title")
-        alert.informativeText = NSLocalizedString(
+        alert.informativeText = MSCLocalizedString(
             "This item was not downloaded because this Mac is on a low data connection.",
             comment: "Download Anyway alert informative text")
         // "OK" first, so it is the default button and simply dismisses. Only
         // offer the "Download anyway" action if the admin allows user
         // overrides; otherwise the dialog is purely informational.
-        alert.addButton(withTitle: NSLocalizedString(
+        alert.addButton(withTitle: MSCLocalizedString(
             "OK", comment: "OK button title"))
         if munkiPref("AllowLowDataOverride") as? Bool ?? true {
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Download anyway", comment: "Download anyway button title"))
         }
         alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
@@ -371,14 +371,14 @@ class MSCAlertController: NSObject {
             // admin has set a preference requiring all installs to require a logout
             // so no option to skip items that require a logout or restart
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Logout Required", comment: "Logout Required title")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "A logout is required before updating. Log " +
                 "out and update now?", comment: "Logout Required detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Log out and update", comment: "Log out and Update button text"))
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
                 self.logoutAlertEnded(for: alert, withResponse: modalResponse)
@@ -386,19 +386,19 @@ class MSCAlertController: NSObject {
         } else if updatesRequireRestart() {
             // one or more items in the update list require a restart
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Restart Required", comment: "Restart Required title")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "A restart is required after updating. Log " +
                 "out and update now?", comment: "Restart Required detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Log out and update", comment: "Log out and Update button text"))
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             if pythonishBool(munkiPref("MSCOfferToUpdateOthers")),
                someUpdatesDontRequireLogoutOrRestart()
             {
-                alert.addButton(withTitle: NSLocalizedString(
+                alert.addButton(withTitle: MSCLocalizedString(
                     "Skip updates requiring logout or restart",
                     comment: "Skip updates requiring logout or restart button text")
                 )
@@ -409,17 +409,17 @@ class MSCAlertController: NSObject {
         } else if updatesRequireLogout() {
             // one or more items in the update list require a logout
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Logout Required", comment: "Logout Required title")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "A logout is required before updating. Log " +
                 "out and update now?", comment: "Logout Required detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Log out and update", comment: "Log out and Update button text"))
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             if someUpdatesDontRequireLogoutOrRestart() {
-                alert.addButton(withTitle: NSLocalizedString(
+                alert.addButton(withTitle: MSCLocalizedString(
                     "Skip updates requiring logout or restart",
                     comment: "Skip updates requiring logout or restart button text")
                 )
@@ -472,9 +472,9 @@ class MSCAlertController: NSObject {
             return
         }
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString(
             "Install session failed", comment: "Install Session Failed title")
-        var detailText = NSLocalizedString(
+        var detailText = MSCLocalizedString(
             "There is a configuration problem with the managed software " +
                 "installer. Could not start the process. Contact your systems " +
             "administrator.", comment: "Could Not Start Session message")
@@ -482,7 +482,7 @@ class MSCAlertController: NSObject {
             detailText = "\(detailText)\n\n\(errorMessage)"
         }
         alert.informativeText = detailText
-        alert.addButton(withTitle: NSLocalizedString("OK", comment: "OK button title"))
+        alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
         alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
             // do nothing
         })
@@ -498,14 +498,14 @@ class MSCAlertController: NSObject {
             }
             msc_log("MSC", "multiple_gui_users_update_cancelled")
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Other users logged in", comment: "Other Users Logged In title")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "There are other users logged into this computer.\n" +
                 "Updating now could cause other users to lose their " +
                 "work.\n\nPlease try again later after the other users " +
                 "have logged out.", comment: "Other Users Logged In detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
                 // do nothing
@@ -526,14 +526,14 @@ class MSCAlertController: NSObject {
             }
             msc_log("MSC", "staged_os_installer_not_volume_owner_update_cancelled")
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Cannot upgrade macOS", comment: "Not volume owner title")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "Your user account is not an owner of the current startup volume.\n" +
                 "You cannot upgrade macOS at this time.\n\n" +
                 "Contact your systems administrator.",
                 comment: "Not volume owner detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
                 // do nothing
@@ -552,17 +552,17 @@ class MSCAlertController: NSObject {
         }
         if (getEffectiveUpdateList().count > 1 || getAppleUpdates().count > 0) {
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "macOS install pending",
                 comment: "macOS Install Pending text")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "A macOS install is pending. This install may take some " +
                 "time. Other pending items will be installed later.\n\n" +
                 "Continue with the install?",
                 comment:"macOS Install Pending detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Continue", comment: "Continue button text"))
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             // making UI consistent with Apple Software Update...
             // set Cancel button to be activated by return key
@@ -611,10 +611,10 @@ class MSCAlertController: NSObject {
         //  msc_log("MSC", "conflicting_apps", ','.join(other_users_apps + my_apps))
         let alert = NSAlert()
         if !other_users_apps.isEmpty {
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Applications in use by others",
                 comment: "Other Users Blocking Apps Running title")
-            let formatString = NSLocalizedString(
+            let formatString = MSCLocalizedString(
                 "Other logged in users are using the following " +
                 "applications. Try updating later when they are no longer " +
                 "in use:\n\n%@",
@@ -622,17 +622,17 @@ class MSCAlertController: NSObject {
             alert.informativeText = String(
                 format: formatString, other_users_apps.joined(separator: "\n"))
         } else {
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Conflicting applications running",
                 comment: "Blocking Apps Running title")
-            let formatString = NSLocalizedString(
+            let formatString = MSCLocalizedString(
                 "You must quit these applications before " +
                 "proceeding with installation or removal:\n\n%@",
                 comment: "Blocking Apps Running detail")
             alert.informativeText = String(
                 format: formatString, my_apps.joined(separator: "\n"))
         }
-        alert.addButton(withTitle: NSLocalizedString("OK", comment: "OK button title"))
+        alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
         alert.beginSheetModal(for: mainWindow, completionHandler: { (modalResponse) -> Void in
             // do nothing
         })
@@ -683,16 +683,16 @@ class MSCAlertController: NSObject {
         }
         if onBatteryPower() && getBatteryPercentage() < desiredBatteryPercentage {
             let alert = NSAlert()
-            alert.messageText = NSLocalizedString(
+            alert.messageText = MSCLocalizedString(
                 "Your computer is not connected to a power source.",
                 comment: "No Power Source Warning text")
-            alert.informativeText = NSLocalizedString(
+            alert.informativeText = MSCLocalizedString(
                 "For best results, you should connect your computer to a " +
                 "power source before updating. Are you sure you want to " +
                 "continue the update?", comment:"No Power Source Warning detail")
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Continue", comment: "Continue button text"))
-            alert.addButton(withTitle: NSLocalizedString(
+            alert.addButton(withTitle: MSCLocalizedString(
                 "Cancel", comment: "Cancel button title/short action text"))
             // making UI consistent with Apple Software Update...
             // set Cancel button to be activated by return key
@@ -721,28 +721,28 @@ class MSCAlertController: NSObject {
         var alertTitle = ""
         var alertDetail = ""
         if thereAreUpdatesToBeForcedSoon() {
-            alertTitle = NSLocalizedString("Mandatory Updates Pending",
+            alertTitle = MSCLocalizedString("Mandatory Updates Pending",
                                            comment: "Mandatory Updates Pending text")
             if let deadline = earliestForceInstallDate() {
                 let time_til_logout = deadline.timeIntervalSinceNow
                 if time_til_logout > 0 {
                     let deadline_str = stringFromDate(deadline)
-                    let formatString = NSLocalizedString(
+                    let formatString = MSCLocalizedString(
                         ("One or more updates must be installed by %@. A logout " +
                          "may be forced if you wait too long to update."),
                         comment: "Mandatory Updates Pending detail")
                     alertDetail = String(format: formatString, deadline_str)
                 } else {
-                    alertDetail = NSLocalizedString(
+                    alertDetail = MSCLocalizedString(
                         ("One or more mandatory updates are overdue for " +
                          "installation. A logout will be forced soon."),
                         comment: "Mandatory Updates Imminent detail")
                 }
             }
         } else {
-            alertTitle = NSLocalizedString(
+            alertTitle = MSCLocalizedString(
                 "Pending updates", comment: "Pending Updates alert title")
-            alertDetail = NSLocalizedString(
+            alertDetail = MSCLocalizedString(
                 "There are pending updates for this computer.",
                 comment: "Pending Updates alert detail text")
         }
@@ -752,12 +752,12 @@ class MSCAlertController: NSObject {
         var quitButton = NSApplication.ModalResponse.alertFirstButtonReturn
         var updateButton = NSApplication.ModalResponse.alertSecondButtonReturn
         if !shouldAggressivelyNotifyAboutMunkiUpdates() && !thereAreUpdatesToBeForcedSoon() {
-            alert.addButton(withTitle: NSLocalizedString("Quit", comment: "Quit button title"))
-            alert.addButton(withTitle: NSLocalizedString("Update now", comment: "Update Now button title"))
+            alert.addButton(withTitle: MSCLocalizedString("Quit", comment: "Quit button title"))
+            alert.addButton(withTitle: MSCLocalizedString("Update now", comment: "Update Now button title"))
         } else {
             // add the buttons in the opposite order so "Update now" is the default/primary
-            alert.addButton(withTitle: NSLocalizedString("Update now", comment: "Update Now button title"))
-            alert.addButton(withTitle: NSLocalizedString("Quit", comment: "Quit button title"))
+            alert.addButton(withTitle: MSCLocalizedString("Update now", comment: "Update Now button title"))
+            alert.addButton(withTitle: MSCLocalizedString("Quit", comment: "Quit button title"))
             // initially disable the Quit button
             self.quitButton = alert.buttons[1]
             alert.buttons[1].isEnabled = false
