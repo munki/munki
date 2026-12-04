@@ -99,7 +99,7 @@ extension NSImage {
 
 extension String {
     func localized(withComment comment: String? = nil) -> String {
-        return NSLocalizedString(self, comment: comment ?? "")
+        return MSCLocalizedString(self, comment: comment ?? "")
     }
 }
 

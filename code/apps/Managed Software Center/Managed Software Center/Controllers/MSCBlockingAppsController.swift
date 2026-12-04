@@ -342,11 +342,11 @@ class MSCBlockingAppsController: NSObject {
     /// (which might include root)
     private func showOtherUsersAlert(apps: [String], in window: NSWindow) {
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString(
             "Applications in use by others",
             comment: "Other Users Blocking Apps Running title"
         )
-        let formatString = NSLocalizedString(
+        let formatString = MSCLocalizedString(
             "Other logged in users are using the following " +
                 "applications. Try updating later when they are no longer " +
                 "in use:\n\n%@",
@@ -355,7 +355,7 @@ class MSCBlockingAppsController: NSObject {
         alert.informativeText = String(
             format: formatString, Array(Set(apps)).joined(separator: "\n")
         )
-        alert.addButton(withTitle: NSLocalizedString("OK", comment: "OK button title"))
+        alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
         alert.beginSheetModal(for: window)
     }
 
@@ -383,7 +383,7 @@ class MSCBlockingAppsController: NSObject {
 
         // Title label
         let titleLabel = NSTextField(
-            wrappingLabelWithString: NSLocalizedString(
+            wrappingLabelWithString: MSCLocalizedString(
                 "Conflicting applications running",
                 comment: "Blocking Apps Running title"
             )
@@ -394,7 +394,7 @@ class MSCBlockingAppsController: NSObject {
 
         // Message label
         let messageLabel = NSTextField(
-            wrappingLabelWithString: NSLocalizedString(
+            wrappingLabelWithString: MSCLocalizedString(
                 "You must quit these applications before proceeding with installation or removal:",
                 comment: "Blocking Apps Running detail for auto-quit sheet"
             )
@@ -406,7 +406,7 @@ class MSCBlockingAppsController: NSObject {
 
         if !hideReopenCheckbox {
             // Reopen apps checkbox (hidden if all apps are being removed)
-            let checkbox = NSButton(checkboxWithTitle: NSLocalizedString(
+            let checkbox = NSButton(checkboxWithTitle: MSCLocalizedString(
                 "Reopen applications after update",
                 comment: "Reopen apps after update checkbox"
             ), target: nil, action: nil)
@@ -419,7 +419,7 @@ class MSCBlockingAppsController: NSObject {
 
         // Quit Apps button
         let quitButton = NSButton(
-            title: NSLocalizedString("Quit Apps and Update", comment: "Quit Apps and Update button title"),
+            title: MSCLocalizedString("Quit Apps and Update", comment: "Quit Apps and Update button title"),
             target: self, action: #selector(quitApps(_:))
         )
         quitButton.translatesAutoresizingMaskIntoConstraints = false
@@ -434,7 +434,7 @@ class MSCBlockingAppsController: NSObject {
         // Update others button
         if pythonishBool(munkiPref("MSCOfferToUpdateOthers")) {
             let updateOthersButton = NSButton(
-                title: NSLocalizedString("Skip and Update Others", comment: "Skip and Update Others button title"),
+                title: MSCLocalizedString("Skip and Update Others", comment: "Skip and Update Others button title"),
                 target: self, action: #selector(updateOthers(_:))
             )
             updateOthersButton.translatesAutoresizingMaskIntoConstraints = false
@@ -449,7 +449,7 @@ class MSCBlockingAppsController: NSObject {
 
         // Cancel button
         let cancelButton = NSButton(
-            title: NSLocalizedString("Cancel", comment: "Cancel button title/short action text"),
+            title: MSCLocalizedString("Cancel", comment: "Cancel button title/short action text"),
             target: self, action: #selector(cancelSheet(_:))
         )
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
@@ -833,7 +833,7 @@ class MSCBlockingAppsController: NSObject {
     }
 
     private func createManualQuitLabel() -> NSTextField {
-        let manualQuitLabel = NSTextField(labelWithString: NSLocalizedString(
+        let manualQuitLabel = NSTextField(labelWithString: MSCLocalizedString(
             "Manual quit required",
             comment: "Manual quit required label"
         ))
@@ -857,7 +857,7 @@ class MSCBlockingAppsController: NSObject {
     private func createForceQuitButton(for appPath: String) -> NSButton {
         // Create the Force Quit button
         let forceQuitButton = NSButton(
-            title: NSLocalizedString(
+            title: MSCLocalizedString(
                 "Force Quit", comment: "Force Quit button title"
             ),
             target: self,
@@ -949,18 +949,18 @@ class MSCBlockingAppsController: NSObject {
 
         // Show confirmation alert
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString(
             "Force Quit Application?",
             comment: "Force Quit confirmation title"
         )
-        let formatString = NSLocalizedString(
+        let formatString = MSCLocalizedString(
             "Are you sure you want to force quit \"%@\"? Any unsaved changes may be lost.",
             comment: "Force Quit confirmation message"
         )
         alert.informativeText = String(format: formatString, appInfo.displayName)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: NSLocalizedString("Force Quit", comment: "Force Quit button title"))
-        alert.addButton(withTitle: NSLocalizedString("Cancel", comment: "Cancel button title/short action text"))
+        alert.addButton(withTitle: MSCLocalizedString("Force Quit", comment: "Force Quit button title"))
+        alert.addButton(withTitle: MSCLocalizedString("Cancel", comment: "Cancel button title/short action text"))
 
         alert.beginSheetModal(for: sheet ?? mainWindow) { [weak self] response in
             if response == .alertFirstButtonReturn {

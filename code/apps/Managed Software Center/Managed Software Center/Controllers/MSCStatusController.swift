@@ -205,11 +205,11 @@ class MSCStatusController: NSObject {
         msc_log("MSC", "restart_required")
         _status_restartAlertDismissed = false
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("Restart Required", comment: "Restart Required title")
-        alert.informativeText = NSLocalizedString(
+        alert.messageText = MSCLocalizedString("Restart Required", comment: "Restart Required title")
+        alert.informativeText = MSCLocalizedString(
             "Software installed or removed requires a restart. You will have a chance to save open documents.",
             comment:"Restart Required alert detail")
-        alert.addButton(withTitle: NSLocalizedString("Restart", comment:"Restart button title"))
+        alert.addButton(withTitle: MSCLocalizedString("Restart", comment:"Restart button title"))
         alert.beginSheetModal(for: statusWindowController.window!) { (_) in
             msc_log("MSC", "restart_confirmed")
             self._status_restartAlertDismissed = true
@@ -239,7 +239,7 @@ class MSCStatusController: NSObject {
 
     func setMessage(_ text: String) {
         // Display main status message
-        var messageText = Bundle.main.localizedString(forKey: text, value: text, table: nil)
+        var messageText = MSCLocalizedRuntimeString(text)
         _status_message = messageText
         if messageText.isEmpty {
             messageText = "&nbsp;"
@@ -249,7 +249,7 @@ class MSCStatusController: NSObject {
     
     func setDetail(_ text: String) {
         // Display status detail
-        var detailText = Bundle.main.localizedString(forKey: text, value: text, table: nil)
+        var detailText = MSCLocalizedRuntimeString(text)
         _status_detail = detailText
         if detailText.isEmpty {
             detailText = "&nbsp;"
@@ -316,75 +316,75 @@ class MSCStatusController: NSObject {
         var  _ = "" // we don't actually use these values at all
         
         // Munki messages
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Starting...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Finishing...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Performing preflight tasks...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Performing postflight tasks...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Checking for available updates...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Checking for additional changes...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Software installed or removed requires a restart.",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Waiting for network...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString("Done.", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString("Done.", comment: "managedsoftwareupdate message")
+        _ = MSCLocalizedString(
             "Retrieving list of software for this machine...",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Verifying package integrity...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "The software was successfully installed.",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Gathering information on installed packages",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Determining which filesystem items to remove",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Removing receipt info", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Nothing to remove.", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Package removal complete.", comment: "managedsoftwareupdate message")
         
         // apple update messages
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Checking for available Apple Software Updates...",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Checking Apple Software Update catalog...",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Downloading available Apple Software Updates...",
             comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Installing available Apple Software Updates...",
             comment: "managedsoftwareupdate message")
         
         // Adobe install/uninstall messages
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Running Adobe Setup", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Running Adobe Uninstall", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Starting Adobe installer...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Running Adobe Patch Installer", comment: "managedsoftwareupdate message")
         
         // macOS install/upgrade messages
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Starting macOS upgrade...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "Preparing to run macOS Installer...", comment: "managedsoftwareupdate message")
-        _ = NSLocalizedString(
+        _ = MSCLocalizedString(
             "System will restart and begin upgrade of macOS.",
             comment: "managedsoftwareupdate message")
     }
