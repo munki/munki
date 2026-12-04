@@ -19,17 +19,17 @@ class MSCPasswordAlertController: NSObject {
     func promptForPasswordForAuthRestart() {
         // Set up and display our alert that prompts for password
         let alert = NSAlert()
-        alert.addButton(withTitle: NSLocalizedString("Allow", comment: "Allow button text"))
-        alert.addButton(withTitle: NSLocalizedString("Deny", comment: "Deny button text"))
-        alert.messageText = NSLocalizedString(
+        alert.addButton(withTitle: MSCLocalizedString("Allow", comment: "Allow button text"))
+        alert.addButton(withTitle: MSCLocalizedString("Deny", comment: "Deny button text"))
+        alert.messageText = MSCLocalizedString(
             "Managed Software Center wants to unlock the startup disk after " +
             "restarting to complete all pending updates.",
             comment: "Password prompt title")
-        alert.informativeText = NSLocalizedString(
+        alert.informativeText = MSCLocalizedString(
             "To allow this, enter your login password.",
             comment: "Password explanation")
         alert.accessoryView = passwordView
-        passwordLabel.stringValue = NSLocalizedString(
+        passwordLabel.stringValue = MSCLocalizedString(
             "Password:", comment: "Password label")
         passwordField.stringValue = ""
         passwordLabel.sizeToFit()

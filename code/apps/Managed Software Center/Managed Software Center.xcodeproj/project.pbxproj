@@ -39,6 +39,7 @@
 		C04F828420BB319B00F9C57D /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = C04F828220BB319B00F9C57D /* MainMenu.xib */; };
 		C04F828D20BB32EA00F9C57D /* LogViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04F828C20BB32EA00F9C57D /* LogViewController.swift */; };
 		C04F829120BB34D100F9C57D /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04F829020BB34D100F9C57D /* Localization.swift */; };
+		C77616023D115D710595AF82 /* MSCLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAEAF7C816F428E2C6E58FD2 /* MSCLocalization.swift */; };
 		C04F829F20BB713B00F9C57D /* munki.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04F829E20BB713B00F9C57D /* munki.swift */; };
 		C04F82A120BB77CF00F9C57D /* FoundationPlist.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04F82A020BB77CF00F9C57D /* FoundationPlist.swift */; };
 		C0546BD620FBE61A003FE5A6 /* MSCAlertController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0546BD520FBE61A003FE5A6 /* MSCAlertController.swift */; };
@@ -121,6 +122,7 @@
 		C04F828320BB319B00F9C57D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
 		C04F828C20BB32EA00F9C57D /* LogViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LogViewController.swift; sourceTree = "<group>"; };
 		C04F829020BB34D100F9C57D /* Localization.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		EAEAF7C816F428E2C6E58FD2 /* MSCLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MSCLocalization.swift; sourceTree = "<group>"; };
 		C04F829220BB36C300F9C57D /* Managed Software Center.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Managed Software Center.entitlements"; sourceTree = "<group>"; };
 		C04F829E20BB713B00F9C57D /* munki.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = munki.swift; sourceTree = "<group>"; };
 		C04F82A020BB77CF00F9C57D /* FoundationPlist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationPlist.swift; sourceTree = "<group>"; };
@@ -255,6 +257,7 @@
 				C04F829320BB37CA00F9C57D /* Resources */,
 				C04F829220BB36C300F9C57D /* Managed Software Center.entitlements */,
 				C04F829020BB34D100F9C57D /* Localization.swift */,
+				EAEAF7C816F428E2C6E58FD2 /* MSCLocalization.swift */,
 				C04F827E20BB319B00F9C57D /* AppDelegate.swift */,
 				C04F828020BB319B00F9C57D /* Assets.xcassets */,
 				849D46152E0907420054599E /* AppIcon.icon */,
@@ -518,6 +521,7 @@
 				C012D5342C25121F004FDB5A /* BlurredBackgroundController.swift in Sources */,
 				C05ED2662FD3854100AFA64D /* HoursSelector.swift in Sources */,
 				C04F829120BB34D100F9C57D /* Localization.swift in Sources */,
+				C77616023D115D710595AF82 /* MSCLocalization.swift in Sources */,
 				C0546BD620FBE61A003FE5A6 /* MSCAlertController.swift in Sources */,
 				AABB00012E2412600012345A /* MSCBlockingAppsController.swift in Sources */,
 			);
