@@ -2,7 +2,8 @@
 
   on:
     push:
-      branches: [linux_makecatalogs]
+      tags:
+        - '*'
     workflow_dispatch:
 
   jobs:

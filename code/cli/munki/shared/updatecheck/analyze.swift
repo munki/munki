@@ -27,7 +27,7 @@ import Foundation
 let assistedQuitPkginfoKeys = [
     "blocking_applications_manual_quit_only",
     "blocking_applications_quit_script",
-    "blocking_applications_launch_args",
+    "blocking_applications_with_launch_args",
 ]
 
 func copyAssistedQuitMetadata(from pkginfo: PlistDict, to item: inout PlistDict) {
@@ -208,6 +208,21 @@ func processInstall(
         installInfo["managed_installs"] = managedInstalls
     }
 
+    // True if the named dependency was recorded as deferred on a low data
+    // connection (rather than genuinely unavailable). Used to decide whether a
+    // parent blocked only by low-data-deferred requirements should itself be
+    // presented as deferred/overridable.
+    func dependencyWasLowDataDeferred(_ depItem: String) -> Bool {
+        let depName = (depItem as NSString).lastPathComponent
+        let (depNameNoVersion, _) = nameAndVersion(depName, onlySplitOnHyphens: true)
+        let managedInstalls = installInfo["managed_installs"] as? [PlistDict] ?? []
+        return managedInstalls.contains { entry in
+            guard entry["low_data_deferred"] as? Bool ?? false else { return false }
+            let entryName = entry["name"] as? String ?? ""
+            return entryName == depName || entryName == depNameNoVersion
+        }
+    }
+
     let manifestItemName = (manifestItem as NSString).lastPathComponent
     display.debug1("* Processing manifest item \(manifestItemName) for install")
     let (manifestItemNameWithoutVersion, includedVersion) = nameAndVersion(manifestItemName, onlySplitOnHyphens: true)
@@ -294,8 +309,15 @@ func processInstall(
         dependencies = [requires]
     }
     // A forced item past its deadline (or a dependency of one) must download
-    // even on low data, so propagate that exemption to its required items.
-    let lowDataExemptForDependencies = lowDataExempt || forceInstallDeadlinePassed(pkginfo)
+    // even on low data, so propagate that exemption to its required items. A
+    // user "Download anyway" override does the same: choosing to download an
+    // item over a low data connection must also pull the items it requires,
+    // otherwise the parent can never install (its dependencies stay deferred).
+    let allowLowDataOverride = pref("AllowLowDataOverride") as? Bool ?? true
+    let hasLowDataOverride = allowLowDataOverride && lowDataOverrideItems().contains(name)
+    let lowDataExemptForDependencies = lowDataExempt || forceInstallDeadlinePassed(pkginfo) || hasLowDataOverride
+    var someDepDeferredForLowData = false
+    var someDepFailedOtherwise = false
     for item in dependencies {
         display.detail("\(name)-\(version) requires \(item). Getting info on \(item)...")
         let success = await processInstall(
@@ -308,6 +330,11 @@ func processInstall(
         )
         if !success {
             dependenciesMet = false
+            if dependencyWasLowDataDeferred(item) {
+                someDepDeferredForLowData = true
+            } else {
+                someDepFailedOtherwise = true
+            }
         }
     }
 
@@ -323,6 +350,24 @@ func processInstall(
     let installedState = await installedState(pkginfo)
     if installedState == .thisVersionNotInstalled {
         if !dependenciesMet {
+            if someDepDeferredForLowData, !someDepFailedOtherwise {
+                // The only thing blocking this item is a required item that was
+                // deferred on a low data connection. Present this item as
+                // deferred too, so the user can override the whole chain from a
+                // single "Download anyway": the override cascades the exemption
+                // to its requirements (see lowDataExemptForDependencies above).
+                display.detail("Deferring \(manifestItemName) on a low data connection because a required item was deferred.")
+                processedItem["installed"] = false
+                processedItem["low_data_deferred"] = true
+                // Set version_to_install so the "already processed" guard
+                // (itemInInstallInfo) recognizes this deferred entry; otherwise
+                // an item reached via multiple dependency paths is appended once
+                // per visit, duplicating it in problem_items.
+                processedItem["version_to_install"] = version
+                processedItem["note"] = "Download of \(displayName) was paused because this Mac is on a low data connection."
+                appendToProcessedManagedInstalls(processedItem)
+                return false
+            }
             // we should not attempt to install
             display.warning("Didn't attempt to install \(manifestItemName) because could not resolve all dependencies.")
             // add information to managed_installs so we have some feedback
@@ -362,8 +407,7 @@ func processInstall(
                    maxSizeOverLowDataConnection: maxSizeOverLowDataConnection
                )
             {
-                let allowOverride = pref("AllowLowDataOverride") as? Bool ?? true
-                if allowOverride, lowDataOverrideItems().contains(name) {
+                if hasLowDataOverride {
                     display.detail("Downloading \(manifestItemName) anyway on a low data connection due to a user override.")
                 } else {
                     display.detail("Deferring download of \(manifestItemName) because this Mac is on a low data connection.")
@@ -639,7 +683,9 @@ func processManagedUpdate(
         manifestItemName,
         installInfo: installInfo,
         sections: ["managed_updates", "processed_installs", "processed_uninstalls"]
-    ) { return }
+    ) {
+        return
+    }
 
     guard let pkginfo = await getItemDetail(manifestItemName, catalogList: catalogList) else {
         display.warning("Could not process item \(manifestItemName) for update. No pkginfo found in catalogs: \(catalogList) ")
@@ -769,20 +815,18 @@ func processOptionalInstall(
                 catalogList: catalogList,
                 skipMinimumOSCheck: true,
                 suppressWarnings: true
-            ) {
-                if !NSDictionary(dictionary: anotherPkgInfo).isEqual(to: NSDictionary(dictionary: pkginfo)) {
-                    // we found a different item. Replace the one we found
-                    // previously with this one.
-                    pkginfo = anotherPkgInfo
-                    let pkginfoName = pkginfo["name"] as? String ?? "<unknown>"
-                    let pkginfoVersion = pkginfo["version"] as? String ?? "<unknown>"
-                    display.debug1("Found \(pkginfoName), version \(pkginfoVersion) that requires a higher os version")
-                    // insert a note about the OS version requirement
-                    if let minimumOSVersion = pkginfo["minimum_os_version"] {
-                        processedItem["note"] = "Requires macOS version \(minimumOSVersion)."
-                    }
-                    processedItem["update_available"] = true
+            ), !NSDictionary(dictionary: anotherPkgInfo).isEqual(to: NSDictionary(dictionary: pkginfo)) {
+                // we found a different item. Replace the one we found
+                // previously with this one.
+                pkginfo = anotherPkgInfo
+                let pkginfoName = pkginfo["name"] as? String ?? "<unknown>"
+                let pkginfoVersion = pkginfo["version"] as? String ?? "<unknown>"
+                display.debug1("Found \(pkginfoName), version \(pkginfoVersion) that requires a higher os version")
+                // insert a note about the OS version requirement
+                if let minimumOSVersion = pkginfo["minimum_os_version"] {
+                    processedItem["note"] = "Requires macOS version \(minimumOSVersion)."
                 }
+                processedItem["update_available"] = true
             }
         }
     }
@@ -801,6 +845,7 @@ func processOptionalInstall(
         "icon_hash",
         "requires",
         "RestartAction",
+        "RestartActionForUninstall",
     ] {
         processedItem[key] = pkginfo[key]
     }
@@ -852,6 +897,7 @@ func processOptionalInstall(
         }
     }
     let optionalKeys = [
+        "custom_action_labels",
         "preinstall_alert",
         "preuninstall_alert",
         "preupgrade_alert",
@@ -924,6 +970,7 @@ func processOptionalUninstall(
         "icon_hash",
         "requires",
         "RestartAction",
+        "RestartActionForUninstall",
     ] {
         processedItem[key] = pkginfo[key]
     }
@@ -938,6 +985,7 @@ func processOptionalUninstall(
         processedItem["note"] = pkgInfoNote
     }
     let optionalKeys = [
+        "custom_action_labels",
         "preuninstall_alert",
         "minimum_os_version",
         "localized_strings",
@@ -975,7 +1023,7 @@ func processRemoval(
     installInfo: inout PlistDict
 ) async -> Bool {
     func getReceiptsToRemove(_ item: PlistDict) async -> [String] {
-        /// Returns a list of (installed/present) receipts to remove for item
+        // Returns a list of (installed/present) receipts to remove for item
         if let name = item["name"] as? String {
             let pkgdata = await analyzeInstalledPkgs()
             if let receiptsForName = pkgdata["receipts_for_name"] as? [String: [String]] {
@@ -986,7 +1034,7 @@ func processRemoval(
     }
 
     func appendToProcessedRemovals(_ item: PlistDict) {
-        /// helper function
+        // helper function
         var removals = installInfo["removals"] as? [PlistDict] ?? []
         removals.append(item)
         installInfo["removals"] = removals
@@ -1159,9 +1207,17 @@ func processRemoval(
     // we will ignore the unattended_uninstall key if the item needs a restart
     // or logout...
     if (uninstallItem["unattended_uninstall"] as? Bool ?? false) || (uninstallItem["forced_uninstall"] as? Bool ?? false) {
-        let restartAction = uninstallItem["RestartAction"] as? String ?? "None"
+        let restartAction: String
+        let restartActionLabel: String
+        if let restartActionForUninstall = uninstallItem["RestartActionForUninstall"] as? String {
+            restartAction = restartActionForUninstall
+            restartActionLabel = "RestartActionForUninstall"
+        } else {
+            restartAction = uninstallItem["RestartAction"] as? String ?? "None"
+            restartActionLabel = "RestartAction"
+        }
         if restartAction != "None" {
-            display.warning("Ignoring unattended_uninstall key for \(uninstallItemName) because RestartAction is \(restartAction).")
+            display.warning("Ignoring unattended_uninstall key for \(uninstallItemName) because \(restartActionLabel) is \(restartAction).")
         } else {
             processedItem["unattended_uninstall"] = true
         }
@@ -1170,6 +1226,7 @@ func processRemoval(
     // some keys we'll copy if they exist
     let optionalKeys = [
         "RestartAction",
+        "RestartActionForUninstall",
         "blocking_applications",
         "installs",
         "requires",

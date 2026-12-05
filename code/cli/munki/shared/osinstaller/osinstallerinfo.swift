@@ -25,7 +25,8 @@ import Foundation
 /// Check to see if path appears to be a macOS Install app
 func pathIsInstallMacOSApp(_ path: String) -> Bool {
     let startosinstallPath = (path as NSString).appendingPathComponent(
-        "Contents/Resources/startosinstall")
+        "Contents/Resources/startosinstall"
+    )
     return FileManager.default.fileExists(atPath: startosinstallPath)
 }
 
@@ -106,11 +107,11 @@ func generateInstallableCondition(_ models: [String]) -> String {
     let boardIDs = models.filter { $0.hasPrefix("Mac-") }
     let deviceIDs = models.filter { !$0.hasPrefix("Mac-") }
     if !boardIDs.isEmpty {
-        let boardIDList = boardIDs.joined(separator: ", ")
+        let boardIDList = boardIDs.map { "\"\($0)\"" }.joined(separator: ", ")
         predicates.append("board_id IN {\(boardIDList)}")
     }
     if !deviceIDs.isEmpty {
-        let deviceIDList = deviceIDs.joined(separator: ", ")
+        let deviceIDList = deviceIDs.map { "\"\($0)\"" }.joined(separator: ", ")
         predicates.append("device_id IN {\(deviceIDList)}")
     }
     return predicates.joined(separator: " OR ")

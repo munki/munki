@@ -162,8 +162,9 @@ extension GenericItem {
         if my["status"] as? String ?? "" == "will-be-removed" {
             my["display_version_escaped_and_size"] = ""
         } else {
+            let intSize = my["installed_size"] as? Int ?? 0
             let size = my["size"] as? String ?? ""
-            if size.isEmpty {
+            if intSize == 0 || size.isEmpty {
                 my["display_version_escaped_and_size"] = my["display_version_escaped"] as? String ?? ""
             } else {
                 my["display_version_escaped_and_size"] = (my["display_version_escaped"] as? String ?? "") + " • " + size
@@ -469,7 +470,7 @@ func buildListPageItemsHTML(category: String = "",
         item_html = buildItemListHTML(items)
     } else {
         // no items; build appropriate alert messages
-        let status_results_template = getTemplate("no_results_template.html")
+        let no_results_template = getTemplate("no_results_template.html")
         let alert = BaseItem()
         if !filter.isEmpty {
             alert["primary_results_text"] = NSLocalizedString(
@@ -499,7 +500,7 @@ func buildListPageItemsHTML(category: String = "",
                 "Try again later.",
                 comment: "No Items secondary text")
         }
-        item_html = status_results_template.substitute(alert)
+        item_html = no_results_template.substitute(alert)
     }
     return item_html
 }
@@ -777,6 +778,10 @@ func buildUpdatesPage() throws {
     page["optional_uninstalls_header_message"] = NSLocalizedString(
         "Suggested removals",
         comment: "Optional Uninstalls label")
+    page["optional_uninstalls_more_info_text"] = NSLocalizedString(
+        "These items are no longer recommended or supported by your organization. You should consider removing them.",
+        comment: "Optional Uninstalls more info text"
+    )
     if !optional_uninstall_items.isEmpty {
         page["hide_optional_uninstalls"] = ""
         page["optional_uninstall_rows"] = buildItemListHTML(
@@ -863,14 +868,14 @@ func getRestartActionForUpdateList(_ update_list: [GenericItem]) -> String {
         return ""
     }
     let restart_items = update_list.filter(
-        { ($0["RestartAction"] as? String ?? "").contains("Restart") }
+        { ($0["effective_restart_action"] as? String ?? "").contains("Restart") }
     )
     if !restart_items.isEmpty {
         // found at least one item containing 'Restart' in its RestartAction
         return NSLocalizedString("Restart Required", comment: "Restart Required title")
     }
     let logout_items = update_list.filter(
-        { ($0["RestartAction"] as? String ?? "").contains("Logout") }
+        { ($0["effective_restart_action"] as? String ?? "").contains("Logout") }
     )
     if !logout_items.isEmpty {
         // found at least one item containing 'Logout' in its RestartAction

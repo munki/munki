@@ -20,8 +20,8 @@
 import ArgumentParser
 import Foundation
 
-/// Defines option groups for makepkginfo
-/// These are also used by munkiimport
+// Defines option groups for makepkginfo
+// These are also used by munkiimport
 
 /// Collect all our OptionGroups into a single struct
 /// I don't love this because if options move into different groups we have to change other stuff
@@ -39,6 +39,7 @@ struct PkginfoOptions {
 
 /// Supported restart actions
 enum RestartAction: String, CaseIterable, ExpressibleByArgument {
+    case None
     case RequireRestart
     case RecommendRestart
     case RequireLogout
@@ -85,16 +86,18 @@ struct OverrideOptions: ParsableArguments {
             help: "Specify a 'RestartAction' for the installer item.")
     var restartAction: RestartAction? = nil
 
+    @Option(name: [.customLong("RestartActionForUninstall")],
+            help: "Specify a 'RestartAction' for the installer item specific to uninstalling.")
+    var restartActionForUninstall: RestartAction? = nil
+
     @Option(name: [.long, .customLong("uninstall_method")],
             help: "Specify an 'uninstall_method' for the installer item.  Default method depends on the package type: i.e.  drag-n-drop, Apple package, or an embedded uninstall script. Can be a path to a script on the client computer.")
     var uninstallMethod: String? = nil
 
     mutating func validate() throws {
         // validate pkgvers actually starts with a digit
-        if let pkgvers {
-            if !"0123456789".contains(pkgvers.first ?? "X") {
-                throw ValidationError("'pkgvers' must start with a digit!")
-            }
+        if let pkgvers, !"0123456789".contains(pkgvers.first ?? "X") {
+            throw ValidationError("'pkgvers' must start with a digit!")
         }
     }
 }
@@ -230,7 +233,7 @@ struct UnattendedInstallOptions: ParsableArguments {
     var forceInstallAfterDate: String? = nil
 
     mutating func validate() throws {
-        // validate options with version strings actually start with a digit
+        // make sure the date string can be parsed
         if let forceInstallAfterDate {
             let dateFormatter = ISO8601DateFormatter()
             if dateFormatter.date(from: forceInstallAfterDate) == nil {
@@ -323,10 +326,8 @@ struct AdditionalPkginfoOptions: ParsableArguments {
     mutating func validate() throws {
         // validate options with version strings actually start with a digit
         for optionItem in [minimumMunkiVersion, minimumOSVersion, maximumOSVersion] {
-            if let optionItem {
-                if !"0123456789".contains(optionItem.first ?? "X") {
-                    throw ValidationError("Version strings must start with a digit!")
-                }
+            if let optionItem, !"0123456789".contains(optionItem.first ?? "X") {
+                throw ValidationError("Version strings must start with a digit!")
             }
         }
         if catalog.isEmpty {

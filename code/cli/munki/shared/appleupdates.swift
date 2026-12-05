@@ -106,12 +106,10 @@ func getAvailableSoftwareUpdates() -> [[String: String]] {
     while index < lines.count {
         let currentLine = lines[index]
         index += 1
-        if currentLine.hasPrefix("* Label") {
-            if index < lines.count {
-                let nextLine = lines[index]
-                index += 1
-                updates.append(parseSULines(currentLine, nextLine))
-            }
+        if currentLine.hasPrefix("* Label"), index < lines.count {
+            let nextLine = lines[index]
+            index += 1
+            updates.append(parseSULines(currentLine, nextLine))
         }
     }
     return updates
@@ -175,41 +173,68 @@ func filterOutMajorOSUpgrades(_ appleUpdates: [PlistDict]) -> [PlistDict] {
 
 /// Returns a list of dictionaries describing available Apple updates.
 func getAppleUpdatesList(shouldFilterMajorOSUpdates: Bool = false) -> [PlistDict] {
-    let recommendedUpdates = getRecommendedUpdates() ?? []
     var appleUpdates = [PlistDict]()
-    let rawUpdates = getAvailableSoftwareUpdates()
-    for item in rawUpdates {
-        if let label = item["Label"],
-           let name = item["Title"],
-           let version = item["Version"]
-        {
-            var info = PlistDict()
-            info["Label"] = label
-            // MSC.app filters on productKey so we need to set it
-            info["productKey"] = label
-            info["name"] = name
-            info["display_name"] = name
-            info["description"] = ""
-            info["version_to_install"] = version
-            if let sizeStr = item["Size"] {
-                let size = Int(sizeStr.trimmingCharacters(in: ["K", "i", "B"])) ?? 0
-                if sizeStr.hasSuffix("KiB") {
-                    // size was KiB, convert to KB
-                    info["installer_item_size"] = Int(Double(size) * 1.024)
-                    info["installed_size"] = Int(Double(size) * 1.024)
-                } else {
-                    // size was KB
-                    info["installer_item_size"] = size
-                    info["installed_size"] = size
-                }
-            }
-            if let restartAction = item["Action"],
-               restartAction == "restart"
+    let recommendedUpdates = getRecommendedUpdates() ?? []
+    if osMajorVersion() > 15 {
+        // avoid running `softwareupdate -l` and just get info about available
+        // Apple updates from /Library/Preferences/com.apple.SoftwareUpdate.plist
+        for item in recommendedUpdates {
+            if let productKey = item["Product Key"] as? String,
+               let name = item["Display Name"] as? String,
+               let version = item["Display Version"] as? String,
+               let label = item["Identifier"] as? String
             {
-                info["RestartAction"] = "RequireRestart"
+                var info = PlistDict()
+                info["productKey"] = productKey
+                info["name"] = name
+                info["display_name"] = name
+                info["description"] = ""
+                info["version_to_install"] = version
+                info["Label"] = label
+                if let mobileSoftwareUpdate = item["MobileSoftwareUpdate"] as? Bool,
+                   mobileSoftwareUpdate == true
+                {
+                    info["RestartAction"] = "RequireRestart"
+                }
+                appleUpdates.append(info)
             }
-            info["productKey"] = getProductKey(for: info, recommendedUpdates: recommendedUpdates)
-            appleUpdates.append(info)
+        }
+    } else {
+        // for macOS 14 and earlier, retain prior behavior
+        let rawUpdates = getAvailableSoftwareUpdates()
+        for item in rawUpdates {
+            if let label = item["Label"],
+               let name = item["Title"],
+               let version = item["Version"]
+            {
+                var info = PlistDict()
+                info["Label"] = label
+                // MSC.app filters on productKey so we need to set it
+                info["productKey"] = label
+                info["name"] = name
+                info["display_name"] = name
+                info["description"] = ""
+                info["version_to_install"] = version
+                if let sizeStr = item["Size"] {
+                    let size = Int(sizeStr.trimmingCharacters(in: ["K", "i", "B"])) ?? 0
+                    if sizeStr.hasSuffix("KiB") {
+                        // size was KiB, convert to KB
+                        info["installer_item_size"] = Int(Double(size) * 1.024)
+                        info["installed_size"] = Int(Double(size) * 1.024)
+                    } else {
+                        // size was KB
+                        info["installer_item_size"] = size
+                        info["installed_size"] = size
+                    }
+                }
+                if let restartAction = item["Action"],
+                   restartAction == "restart"
+                {
+                    info["RestartAction"] = "RequireRestart"
+                }
+                info["productKey"] = getProductKey(for: info, recommendedUpdates: recommendedUpdates)
+                appleUpdates.append(info)
+            }
         }
     }
     if shouldFilterMajorOSUpdates {
@@ -224,7 +249,8 @@ func getAppleUpdatesList(shouldFilterMajorOSUpdates: Bool = false) -> [PlistDict
 func findAndRecordAvailableAppleUpdates(shouldFilterMajorOSUpdates: Bool = false) -> Int {
     let appleUpdatesFilePath = managedInstallsDir(subpath: "AppleUpdates.plist")
     let appleUpdates = getAppleUpdatesList(
-        shouldFilterMajorOSUpdates: shouldFilterMajorOSUpdates)
+        shouldFilterMajorOSUpdates: shouldFilterMajorOSUpdates
+    )
     if appleUpdates.isEmpty {
         try? FileManager.default.removeItem(atPath: appleUpdatesFilePath)
         return 0
@@ -297,4 +323,29 @@ func displayAppleUpdateInfo() {
         }
     }
     display.info("(Apple updates must be manually installed with Apple's tools)")
+}
+
+/// Uses a Darwin notification to trigger a softwareupdate background check
+/// Optionally clears some preferences to trigger a scan (and therefore a more thorough check)
+func triggerSUBackgroundCheck(forceScan: Bool = false) {
+    if forceScan {
+        // clear the preferences that track the last check dates
+        for pref in ["LastBackgroundSuccessfulDate", "LastSuccessfulBackgroundMSUScanDate"] {
+            CFPreferencesSetValue(
+                pref as CFString,
+                nil,
+                "com.apple.SoftwareUpdate" as CFString,
+                kCFPreferencesAnyUser,
+                kCFPreferencesCurrentHost
+            )
+        }
+        CFPreferencesSynchronize(
+            "com.apple.SoftwareUpdate" as CFString,
+            kCFPreferencesAnyUser,
+            kCFPreferencesCurrentHost
+        )
+    }
+    let nc = CFNotificationCenterGetDarwinNotifyCenter()
+    let notification = CFNotificationName("com.apple.SoftwareUpdate.TriggerBackgroundCheck" as CFString)
+    CFNotificationCenterPostNotification(nc, notification, nil, nil, true)
 }

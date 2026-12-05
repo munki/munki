@@ -177,9 +177,15 @@ func createPkgInfoForFolderWithApps(
         destFolderName = destitemname
         itemsToCopyItem["destination_item"] = destitemname
     }
-    if let user = options.dmg.user { itemsToCopyItem["user"] = user }
-    if let group = options.dmg.group { itemsToCopyItem["group"] = group }
-    if let mode = options.dmg.mode { itemsToCopyItem["mode"] = mode }
+    if let user = options.dmg.user {
+        itemsToCopyItem["user"] = user
+    }
+    if let group = options.dmg.group {
+        itemsToCopyItem["group"] = group
+    }
+    if let mode = options.dmg.mode {
+        itemsToCopyItem["mode"] = mode
+    }
 
     let folderInstallPath = (destinationpath as NSString).appendingPathComponent(destFolderName)
     let folderpath = (mountpoint as NSString).appendingPathComponent(folderName)
@@ -191,7 +197,9 @@ func createPkgInfoForFolderWithApps(
     for appName in appNames {
         let apppath = (folderpath as NSString).appendingPathComponent(appName)
         var installsItem = createInstallsItem(apppath)
-        if installsItem.isEmpty { continue }
+        if installsItem.isEmpty {
+            continue
+        }
         installsItem["path"] = (folderInstallPath as NSString).appendingPathComponent(appName)
         installsItems.append(installsItem)
 
@@ -257,7 +265,9 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
     // If --item pointed at a folder (not an app), treat it as a folder-with-apps
     if !dragNDropItem.isEmpty {
         var mountpointPattern = mountpoint
-        if !mountpointPattern.hasSuffix("/") { mountpointPattern += "/" }
+        if !mountpointPattern.hasSuffix("/") {
+            mountpointPattern += "/"
+        }
         var resolvedItem = dragNDropItem
         if resolvedItem.hasPrefix(mountpointPattern) {
             // remove mountpoint sequence to make relative path
@@ -666,11 +676,16 @@ func makepkginfo(_ filepath: String?,
         let rawValues = options.other.supportedArchitectures.map(\.rawValue)
         pkginfo["supported_architectures"] = rawValues
     }
-    if let forceInstallAfterDate = options.force.forceInstallAfterDate {
-        pkginfo["force_install_after_date"] = forceInstallAfterDate
+    if let forceInstallAfterDate = options.force.forceInstallAfterDate,
+       let date = ISO8601DateFormatter().date(from: forceInstallAfterDate)
+    {
+        pkginfo["force_install_after_date"] = date
     }
     if let restartAction = options.override.restartAction {
         pkginfo["RestartAction"] = restartAction.rawValue
+    }
+    if let restartActionForUninstall = options.override.restartActionForUninstall {
+        pkginfo["RestartActionForUninstall"] = restartActionForUninstall.rawValue
     }
     if let downloadOnLowData = options.other.downloadOnLowData {
         pkginfo["download_on_low_data"] = downloadOnLowData.rawValue

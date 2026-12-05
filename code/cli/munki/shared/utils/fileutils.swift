@@ -65,8 +65,7 @@ func pathIsDirectory(_ path: String, followSymlinks: Bool = false) -> Bool {
                     // need to convert to standardized absolute path
                     let parentDir = dirName(path)
                     let fullPath = (parentDir as NSString).appendingPathComponent(target)
-                    let standardizedPath = (fullPath as NSString).standardizingPath
-                    return pathIsDirectory(standardizedPath, followSymlinks: true)
+                    return pathIsDirectory(fullPath, followSymlinks: true)
                 }
             }
         }
@@ -126,7 +125,7 @@ func getSize(_ path: String) -> Int {
     return 0
 }
 
-// Returns absolute path to item referred to by path
+/// Returns absolute path to item referred to by path
 func getAbsolutePath(_ path: String) -> String {
     if (path as NSString).isAbsolutePath {
         return ((path as NSString).standardizingPath as NSString).resolvingSymlinksInPath
@@ -268,9 +267,7 @@ func listFilesRecursively(_ top: String, followLinks: Bool = true, skipDotFiles:
         }
         // avoids a stat call for most directory entries
         let entryType = dir_entry.pointee.d_type
-        guard let entryName else { continue }
-        guard entryName != "." else { continue }
-        guard entryName != ".." else { continue }
+        guard let entryName, entryName != ".", entryName != ".." else { continue }
         if skipDotFiles, entryName.hasPrefix(".") {
             continue
         }

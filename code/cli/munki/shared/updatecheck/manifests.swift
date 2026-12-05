@@ -75,6 +75,78 @@ class Manifests {
     }
 }
 
+/// Prepares a local destination for a manifest download. Cached manifests and
+/// directories may conflict when repository manifest paths change shape.
+func prepareManifestDestination(_ path: String, cacheRoot: String) -> Bool {
+    let standardizedPath = (path as NSString).standardizingPath
+    let standardizedRoot = (cacheRoot as NSString).standardizingPath
+    if standardizedPath == standardizedRoot ||
+        !standardizedPath.hasPrefix(standardizedRoot + "/")
+    {
+        display.error("Manifest directory is outside the manifest cache: \(path)")
+        return false
+    }
+
+    let parentPath = (standardizedPath as NSString).deletingLastPathComponent
+    let relativePath = String(parentPath.dropFirst(standardizedRoot.count + 1))
+    var candidatePath = standardizedRoot
+    for component in relativePath.split(separator: "/") {
+        candidatePath = (candidatePath as NSString).appendingPathComponent(String(component))
+        if pathIsSymlink(candidatePath) {
+            do {
+                try FileManager.default.removeItem(atPath: candidatePath)
+            } catch {
+                display.error("Could not remove symlink blocking manifest directory creation at \(candidatePath): \(error.localizedDescription)")
+                return false
+            }
+            break
+        }
+        if !pathExists(candidatePath) {
+            break
+        }
+        if pathIsDirectory(candidatePath) {
+            continue
+        }
+        if !pathIsRegularFile(candidatePath) {
+            display.error("Unsupported file type blocks manifest directory creation at \(candidatePath)")
+            return false
+        }
+        do {
+            try FileManager.default.removeItem(atPath: candidatePath)
+        } catch {
+            display.error("Could not remove manifest blocking directory creation at \(candidatePath): \(error.localizedDescription)")
+            return false
+        }
+        break
+    }
+    if !createMissingDirs(parentPath) {
+        return false
+    }
+
+    if pathIsSymlink(standardizedPath) {
+        do {
+            try FileManager.default.removeItem(atPath: standardizedPath)
+        } catch {
+            display.error("Could not remove symlink blocking manifest download at \(standardizedPath): \(error.localizedDescription)")
+            return false
+        }
+    }
+    if !pathExists(standardizedPath) || pathIsRegularFile(standardizedPath) {
+        return true
+    }
+    if !pathIsDirectory(standardizedPath) {
+        display.error("Unsupported file type blocks manifest download at \(standardizedPath)")
+        return false
+    }
+    do {
+        try FileManager.default.removeItem(atPath: standardizedPath)
+    } catch {
+        display.error("Could not remove directory blocking manifest download at \(standardizedPath): \(error.localizedDescription)")
+        return false
+    }
+    return true
+}
+
 /// Gets a manifest from the server.
 ///
 /// Returns:
@@ -87,12 +159,13 @@ func getManifest(_ name: String, suppressErrors: Bool = false) throws -> String 
         return manifestLocalPath
     }
 
+    let manifestCacheRoot = managedInstallsDir(subpath: "manifests")
     let manifestLocalPath = managedInstallsDir(subpath: "manifests/\(name)")
-    // make sure the directory exists to store it
-    let manifestLocalPathDir = (manifestLocalPath as NSString).deletingLastPathComponent
-    if !createMissingDirs(manifestLocalPathDir) {
+    // make sure the destination is available to store it
+    if !prepareManifestDestination(manifestLocalPath, cacheRoot: manifestCacheRoot) {
         throw ManifestError.notRetrieved(
-            "Could not create a local directory to store manifest")
+            "Could not prepare local storage for manifest"
+        )
     }
 
     // try to get the manifest from the server
@@ -126,7 +199,8 @@ func getManifest(_ name: String, suppressErrors: Bool = false) throws -> String 
         display.error("Manifest returned for \(name) is invalid.")
         try? FileManager.default.removeItem(atPath: manifestLocalPath)
         throw ManifestError.invalid(
-            "Manifest returned for \(name) is invalid: \(error.localizedDescription)")
+            "Manifest returned for \(name) is invalid: \(error.localizedDescription)"
+        )
     }
 
     // got a valid plist
@@ -136,8 +210,9 @@ func getManifest(_ name: String, suppressErrors: Bool = false) throws -> String 
 }
 
 /// Gets the primary client manifest from the server.
+/// Returns its local path and the name it was retrieved as.
 /// Can throw all the same errors as getManifest
-func getPrimaryManifest(alternateIdentifier: String? = nil) throws -> String {
+func getPrimaryManifest(alternateIdentifier: String? = nil) throws -> (path: String, name: String) {
     var clientIdentifier = ""
     if let alternateIdentifier, !alternateIdentifier.isEmpty {
         clientIdentifier = alternateIdentifier
@@ -192,11 +267,11 @@ func getPrimaryManifest(alternateIdentifier: String? = nil) throws -> String {
         }
     }
 
-    // record info and return the path to the manifest
+    // record info and return the path and name of the manifest
     Manifests.shared.set(PRIMARY_MANIFEST_TAG, path: manifest)
     Report.shared.record(clientIdentifier, to: "ManifestName")
     display.detail("Using primary manifest: \(clientIdentifier)")
-    return manifest
+    return (manifest, clientIdentifier)
 }
 
 /// Removes any manifest files that are no longer in use by this client
@@ -276,8 +351,8 @@ func removeFromSelfServeInstalls(_ itemName: String) {
 }
 
 func removeFromSelfServeUninstalls(_ itemName: String) {
-    /// Remove the given itemname from the self-serve manifest's
-    /// managed_uninstalls list
+    // Remove the given itemname from the self-serve manifest's
+    // managed_uninstalls list
     removeItemFromSelfServeSection(itemname: itemName, section: "managed_uninstalls")
 }
 
@@ -285,7 +360,12 @@ func removeFromSelfServeUninstalls(_ itemName: String) {
 /// remove.
 ///
 /// Can be recursive if manifests include other manifests.
-/// Probably doesn't handle circular manifest references well.
+/// includeChain holds the names of the manifests that included this one,
+/// outermost first. manifestName should be the name other manifests use to
+/// include this one; nil means an embedded conditional_items manifest, which
+/// has no includable name. An included manifest whose name is already in the
+/// chain, or is this manifest's own name, is a circular reference, so it is
+/// skipped with a warning.
 ///
 /// manifest can be a path to a manifest file or a dictionary object.
 func processManifest(
@@ -293,8 +373,10 @@ func processManifest(
     forKey key: String,
     installInfo: inout PlistDict,
     parentCatalogs: [String] = [],
-    manifestName: String = "embedded manifest"
+    manifestName: String? = nil,
+    includeChain: [String] = []
 ) async throws {
+    let displayName = manifestName ?? "embedded manifest"
     let manifestCatalogs = manifestdata["catalogs"] as? [String] ?? []
     var catalogList = [String]()
     if !manifestCatalogs.isEmpty {
@@ -305,13 +387,24 @@ func processManifest(
     }
 
     if catalogList.isEmpty {
-        display.warning("Manifest \(manifestName) has no catalogs")
+        display.warning("Manifest \(displayName) has no catalogs")
         return
+    }
+
+    // the chain for anything we include contains this manifest, unless it's
+    // an embedded (conditional_items) one, which has no includable name
+    var chain = includeChain
+    if let manifestName {
+        chain.append(manifestName)
     }
 
     // process all included manifests first
     for includedManifestName in manifestdata["included_manifests"] as? [String] ?? [] {
         if includedManifestName.isEmpty {
+            continue
+        }
+        if chain.contains(includedManifestName) {
+            display.warning("Circular manifest reference: \((chain + [includedManifestName]).joined(separator: " -> ")). Skipping.")
             continue
         }
         let nestedManifestPath = try getManifest(includedManifestName)
@@ -322,13 +415,15 @@ func processManifest(
             atPath: nestedManifestPath,
             forKey: key,
             installInfo: &installInfo,
-            parentCatalogs: catalogList
+            parentCatalogs: catalogList,
+            manifestName: includedManifestName,
+            includeChain: chain
         )
     }
 
     // process conditional items
     if let conditionalItems = manifestdata["conditional_items"] as? [PlistDict] {
-        display.debug1("** Processing conditional_items in \(manifestName)")
+        display.debug1("** Processing conditional_items in \(displayName)")
         // conditionalitems should be an array of dicts
         // each dict has a predicate; the rest consists of the
         // same keys as a manifest
@@ -347,7 +442,8 @@ func processManifest(
                     item,
                     forKey: key,
                     installInfo: &installInfo,
-                    parentCatalogs: catalogList
+                    parentCatalogs: catalogList,
+                    includeChain: chain
                 )
             }
         }
@@ -409,20 +505,26 @@ func processManifest(
 }
 
 /// Process a manifest _file_
+/// manifestName is the name other manifests use to include this one; it
+/// defaults to the file's name. includeChain is as for processManifest above.
 func processManifest(
     atPath manifestPath: String,
     forKey key: String,
     installInfo: inout PlistDict,
-    parentCatalogs: [String] = []
+    parentCatalogs: [String] = [],
+    manifestName: String? = nil,
+    includeChain: [String] = []
 ) async throws {
-    display.debug1("** Processing manifest \(baseName(manifestPath)) for \(key)")
+    let name = manifestName ?? baseName(manifestPath)
+    display.debug1("** Processing manifest \(name) for \(key)")
     if let manifestdata = manifestData(manifestPath) {
         try await processManifest(
             manifestdata,
             forKey: key,
             installInfo: &installInfo,
             parentCatalogs: parentCatalogs,
-            manifestName: baseName(manifestPath)
+            manifestName: name,
+            includeChain: includeChain
         )
     }
 }

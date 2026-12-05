@@ -28,6 +28,7 @@ struct MakeCatalogOptions {
     var skipPkgCheck: Bool = false
     var force: Bool = false
     var verbose: Bool = false
+    var checkHashes: Bool = false
 }
 
 /// Struct that handles building catalogs
@@ -60,7 +61,8 @@ struct CatalogsMaker {
             pkgsinfoList = try await repo.list("pkgsinfo")
         } catch is MunkiError {
             throw MakeCatalogsError.PkginfoAccessError(
-                description: "Error getting list of pkgsinfo items")
+                description: "Error getting list of pkgsinfo items"
+            )
         }
     }
 
@@ -70,7 +72,8 @@ struct CatalogsMaker {
             pkgsList = try await repo.list("pkgs")
         } catch is MunkiError {
             throw MakeCatalogsError.PkginfoAccessError(
-                description: "Error getting list of pkgs items")
+                description: "Error getting list of pkgs items"
+            )
         }
     }
 
@@ -90,8 +93,14 @@ struct CatalogsMaker {
                     print("Hashing \(icon)...")
                 }
                 do {
-                    let icondata = try await repo.get("icons/" + icon)
-                    iconHashes[icon] = sha256hash(data: icondata)
+                    // try to use sha256hash(file:) first as it's more
+                    // memory efficient
+                    if let filepath = repo.pathFor("icons/" + icon) {
+                        iconHashes[icon] = sha256hash(file: filepath)
+                    } else {
+                        let icondata = try await repo.get("icons/" + icon)
+                        iconHashes[icon] = sha256hash(data: icondata)
+                    }
                 } catch let error as MunkiError {
                     errors.append("Error reading icons/\(icon): \(error.description)")
                 } catch {
@@ -113,12 +122,13 @@ struct CatalogsMaker {
     }
 
     /// Returns true if referenced installer items are present, false otherwise. Updates list of errors.
-    mutating func verify(_ identifier: String, _ pkginfo: PlistDict) -> Bool {
+    mutating func verify(_ identifier: String, _ pkginfo: PlistDict) async -> Bool {
         if let downloadOnLowData = pkginfo["download_on_low_data"] as? String,
            !["auto", "always", "never"].contains(downloadOnLowData)
         {
             warnings.append(
-                "WARNING: \(identifier) has an invalid download_on_low_data value: \(downloadOnLowData). Valid values are auto, always, never.")
+                "WARNING: \(identifier) has an invalid download_on_low_data value: \(downloadOnLowData). Valid values are auto, always, never."
+            )
         }
         if let installer_type = pkginfo["installer_type"] as? String {
             if ["nopkg", "apple_update_metadata"].contains(installer_type) {
@@ -139,7 +149,8 @@ struct CatalogsMaker {
         let installeritemlocation = pkginfo["installer_item_location"] as? String ?? ""
         if installeritemlocation.isEmpty {
             warnings.append(
-                "WARNING: empty or invalid installer_item_location in \(identifier)")
+                "WARNING: empty or invalid installer_item_location in \(identifier)"
+            )
             return false
         }
 
@@ -156,13 +167,44 @@ struct CatalogsMaker {
                 )
                 return false
             }
+        } else {
+            // If the --check-hashes argument is present, double-check the hashes match
+            if options.checkHashes {
+                if let expectedHash = pkginfo["installer_item_hash"] as? String {
+                    if options.verbose {
+                        print("Verifying hash match for \(installeritemlocation)...")
+                    }
+                    do {
+                        // Get the actual installer hash
+                        let actualHash: String
+                        if let filepath = repo.pathFor("pkgs/" + installeritemlocation) {
+                            actualHash = sha256hash(file: filepath)
+                        } else {
+                            let pkgData = try await repo.get("pkgs/" + installeritemlocation)
+                            actualHash = sha256hash(data: pkgData)
+                        }
+
+                        if actualHash != expectedHash {
+                            warnings.append("WARNING: \(identifier) installer_item_hash (\(expectedHash)) does not match actual file hash (\(actualHash))")
+                            return false
+                        }
+                    } catch let error as MunkiError {
+                        warnings.append("WARNING: error reading \(installeritemlocation) to verify hash for \(identifier): \(error.description)")
+                        return false
+                    } catch {
+                        warnings.append("WARNING: Unexpected error reading \(installeritemlocation) to verify hash for \(identifier): \(error)")
+                        return false
+                    }
+                }
+            }
         }
 
         // uninstaller checking
         if let uninstalleritemlocation = pkginfo["uninstaller_item_location"] as? String {
             if uninstalleritemlocation.isEmpty {
                 warnings.append(
-                    "WARNING: empty or invalid uninstaller_item_location in \(identifier)")
+                    "WARNING: empty or invalid uninstaller_item_location in \(identifier)"
+                )
                 return false
             }
             // Check if the uninstaller item actually exists
@@ -215,7 +257,7 @@ struct CatalogsMaker {
             }
             // sanity checking
             if !options.skipPkgCheck {
-                let verified = verify(pkginfoIdentifier, pkginfo)
+                let verified = await verify(pkginfoIdentifier, pkginfo)
                 if !verified, !options.force {
                     // Skip this pkginfo unless we're running with force flag
                     continue
@@ -253,7 +295,8 @@ struct CatalogsMaker {
             warnings.append(
                 "WARNING: There are catalogs with names that differ only by case. " +
                     "This may cause issues depending on the case-sensitivity of the " +
-                    "underlying filesystem: \(duplicateCatalogs)")
+                    "underlying filesystem: \(duplicateCatalogs)"
+            )
         }
     }
 
@@ -288,7 +331,8 @@ struct CatalogsMaker {
 
         // write the new catalogs
         for key in catalogs.keys {
-            if !(catalogs[key]?.isEmpty ?? true) {
+            // always write the "all" catalog; all others only if they are not empty
+            if !(catalogs[key]?.isEmpty ?? true) || key == "all" {
                 let catalogIdentifier = "catalogs/" + key
                 do {
                     if let value = catalogs[key] {
