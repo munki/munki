@@ -8,7 +8,6 @@
 import Testing
 
 struct dmgutilsTests {
-
     // Test functionality of dmgutils functions
     // When we implement support for using `diskutil image` to
     // replace some `hdiutil` calls in macOS 27, we can
@@ -23,7 +22,7 @@ struct dmgutilsTests {
     // It's more complex than I'd like, but avoids two tests trying to
     // operate on the same disk image at the same time
 
-    @Test func dmgHasSLAReturnsTrueForHfsWithEulaDMG() async throws {
+    @Test func dmgHasSLAReturnsTrueForHfsWithEulaDMG() throws {
         // Test we can tell if HFS+ DMG has EULA
         let dmgName = "hfs_with_eula.dmg"
         let dmgPath = try #require(
@@ -33,7 +32,7 @@ struct dmgutilsTests {
         #expect(dmgHasSLA(dmgPath) == true)
     }
 
-    @Test func dmgHasSLAReturnsFalseForHfsWithNoEulaDMG() async throws {
+    @Test func dmgHasSLAReturnsFalseForHfsWithNoEulaDMG() throws {
         // Test we can tell if HFS+ DMG has no EULA
         let dmgName = "hfs_no_eula.dmg"
         let dmgPath = try #require(
@@ -43,7 +42,7 @@ struct dmgutilsTests {
         #expect(dmgHasSLA(dmgPath) == false)
     }
 
-    @Test func dmgHasSLAReturnsTrueForApfsWithEulaDMG() async throws {
+    @Test func dmgHasSLAReturnsTrueForApfsWithEulaDMG() throws {
         // Test we can tell if APFS DMG has EULA
         let dmgName = "apfs_with_eula.dmg"
         let dmgPath = try #require(
@@ -53,7 +52,7 @@ struct dmgutilsTests {
         #expect(dmgHasSLA(dmgPath) == true)
     }
 
-    @Test func dmgHasSLAReturnsFalseForApfsWithNoEulaDMG() async throws {
+    @Test func dmgHasSLAReturnsFalseForApfsWithNoEulaDMG() throws {
         // Test we can tell if APFS DMG has no EULA
         let dmgName = "hfs_no_eula.dmg"
         let dmgPath = try #require(
@@ -63,7 +62,7 @@ struct dmgutilsTests {
         #expect(dmgHasSLA(dmgPath) == false)
     }
 
-    @Test func dmgIsWritableReturnsFalseForReadOnlyDMGs() async throws {
+    @Test func dmgIsWritableReturnsFalseForReadOnlyDMGs() throws {
         // Ensure read-only disk images are detected as such
         for dmgName in ["hfs_with_eula.dmg", "hfs_no_eula.dmg", "apfs_with_eula.dmg", "apfs_no_eula.dmg"] {
             let dmgPath = try #require(
@@ -74,7 +73,7 @@ struct dmgutilsTests {
         }
     }
 
-    @Test func dmgIsWritableReturnsTrueForReadWriteDMGs() async throws {
+    @Test func dmgIsWritableReturnsTrueForReadWriteDMGs() throws {
         // Ensure writable disk images are detected as such
         for dmgName in ["hfs_rw.dmg", "apfs_rw.dmg"] {
             let dmgPath = try #require(
@@ -85,7 +84,7 @@ struct dmgutilsTests {
         }
     }
 
-    @Test func pathIsVolumeMountPointReturnsFalseForNonMountPath() async throws {
+    @Test func pathIsVolumeMountPointReturnsFalseForNonMountPath() {
         // test that a directory that is not a volume mount point is detected as such
         #expect(pathIsVolumeMountPoint("/Users/Shared") == false)
     }
@@ -116,5 +115,4 @@ struct dmgutilsTests {
             #expect(diskImageIsMounted(dmgPath) == false)
         }
     }
-
 }

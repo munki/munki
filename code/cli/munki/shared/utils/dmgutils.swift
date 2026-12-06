@@ -19,7 +19,7 @@
 
 import Foundation
 
-/// Runs an hdiutil <command> on a dmg and attempts to return a plist data structure
+/// Runs an hdiutil command on a dmg and attempts to return a plist data structure
 func hdiutilData(arguments: [String], stdIn: String = "") throws -> PlistDict {
     var hdiUtilArgs = arguments
     if !hdiUtilArgs.contains("-plist") {
@@ -65,7 +65,8 @@ func diskutilData(arguments: [String], stdIn: String = "") throws -> PlistDict {
     return PlistDict()
 }
 
-/// Runs hdiutil imageinfo on a dmg and returns a plist data structure
+/// Runs `diskutil image info` or `hdiutil imageinfo` on a dmg
+/// and returns a plist data structure
 func dmgImageInfo(_ dmgPath: String) throws -> PlistDict {
     if #available(macOS 26, *) {
         return try diskutilData(arguments: ["image", "info", dmgPath])
@@ -88,13 +89,9 @@ func dmgIsWritable(_ dmgPath: String) -> Bool {
 /// Returns true if dmg has a Software License Agreement.
 /// These dmgs normally cannot be attached without user intervention
 func dmgHasSLA(_ dmgPath: String) -> Bool {
-    if #available(macOS 26, *) {
-        // due to a bug in diskutil image info in macOS 26 and macOS 27
-        // we can't actually get this information if there is a SLA/EULA
-        // so safest to just return true to try to bypass the SLA
-        return true
-    }
-    guard let imageInfo = try? dmgImageInfo(dmgPath) else { return false }
+    // we must explicitly call `hdiutil imageinfo` since the `diskutil` replacement
+    // does not return info about SLA/EULA
+    guard let imageInfo = try? hdiutilData(arguments: ["imageinfo", dmgPath]) else { return false }
     if let properties = imageInfo["Properties"] as? PlistDict {
         if let hasSLA = properties["Software License Agreement"] as? Bool {
             return hasSLA
@@ -104,6 +101,7 @@ func dmgHasSLA(_ dmgPath: String) -> Bool {
 }
 
 /// Runs hdiutil info on a dmg and returns a plist data structure
+/// NOTE: hdiutil info is _not_ deprecated in macOS 27
 func hdiutilInfo() throws -> PlistDict {
     return try hdiutilData(arguments: ["info"])
 }
@@ -201,10 +199,8 @@ func mountdmg(_ dmgPath: String,
 {
     let dmgName = (dmgPath as NSString).lastPathComponent
 
-    if #unavailable(macOS 26) {
-        if useExistingMounts, let currentMountPoint = mountPointForDiskImage(dmgPath) {
-            return currentMountPoint
-        }
+    if useExistingMounts, let currentMountPoint = mountPointForDiskImage(dmgPath) {
+        return currentMountPoint
     }
 
     // attempt to mount the dmg
@@ -214,7 +210,18 @@ func mountdmg(_ dmgPath: String,
     }
     var arguments = [String]()
     let plistData: PlistDict
-    if #unavailable(macOS 26) {
+    if #available(macOS 27, *) {
+        arguments = ["image", "attach", dmgPath, "--nobrowse"]
+        if randomMountpoint {
+            if let mountDir = TempDir.shared.makeTempDir() {
+                arguments += ["--mountPoint", mountDir]
+            }
+        }
+        if useShadow {
+            arguments.append("--shadow")
+        }
+        plistData = try diskutilData(arguments: arguments, stdIn: stdIn)
+    } else {
         arguments = ["attach", dmgPath, "-nobrowse"]
         if randomMountpoint {
             arguments += ["-mountRandom", "/tmp"]
@@ -226,17 +233,6 @@ func mountdmg(_ dmgPath: String,
             arguments.append("-noverify")
         }
         plistData = try hdiutilData(arguments: arguments, stdIn: stdIn)
-    } else {
-        arguments = ["image", "attach", dmgPath, "--nobrowse"]
-        if randomMountpoint {
-            if let mountDir = TempDir.shared.makeTempDir() {
-                arguments += ["--mountPoint", mountDir]
-            }
-        }
-        if useShadow {
-            arguments.append("--shadow")
-        }
-        plistData = try diskutilData(arguments: arguments, stdIn: stdIn)
     }
     if let systemEntities = plistData["system-entities"] as? [PlistDict] {
         for entity in systemEntities {
@@ -248,29 +244,26 @@ func mountdmg(_ dmgPath: String,
     throw MunkiError("Could not get mountpoint info from results of hdiutil attach \(dmgName)")
 }
 
-/// Unmounts the dmg at mountpoint
+/// Unmounts the dmg at mountpoint, using `diskutil` or `hdiutil` as appropriate
 func unmountdmg(_ mountpoint: String) throws {
-    if #unavailable(macOS 26) {
-        var arguments = ["detach", mountpoint]
-        let results = runCLI("/usr/bin/hdiutil", arguments: arguments)
-        if results.exitcode != 0 {
-            // regular unmount failed; try to force unmount
-            arguments.append("-force")
-            let results = runCLI("/usr/bin/hdiutil", arguments: arguments)
-            if results.exitcode != 0 {
-                throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
-            }
-        }
+    let tool: String
+    let arguments: [String]
+    let forceArguments: [String]
+    if #available(macOS 27, *) {
+        tool = "/usr/sbin/diskutil"
+        arguments = ["eject", mountpoint]
+        forceArguments = ["eject", "force", mountpoint]
     } else {
-        var arguments = ["eject", mountpoint]
-        let results = runCLI("/usr/sbin/diskutil", arguments: arguments)
+        tool = "/usr/bin/hdiutil"
+        arguments = ["detach", mountpoint]
+        forceArguments = ["detach", mountpoint, "-force"]
+    }
+    let results = runCLI(tool, arguments: arguments)
+    if results.exitcode != 0 {
+        // regular unmount failed; try to force unmount
+        let results = runCLI(tool, arguments: forceArguments)
         if results.exitcode != 0 {
-            // regular unmount failed; try to force unmount
-            arguments = ["eject", "force", mountpoint]
-            let results = runCLI("/usr/sbin/diskutil", arguments: arguments)
-            if results.exitcode != 0 {
-                throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
-            }
+            throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
         }
     }
 }
