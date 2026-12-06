@@ -597,9 +597,15 @@ func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict,
 /// A subclass of ProcessRunner to create disk images
 class HdiUtilCreateFromFolderRunner: ProcessRunner {
     init(sourceDir: String, outputPath: String) {
-        let tool = "/usr/bin/hdiutil"
-        let arguments = ["create", "-fs", "HFS+", "-srcfolder", sourceDir, outputPath]
-        super.init(tool, arguments: arguments)
+        if #available(macOS 27, *) {
+            let tool = "/usr/sbin/diskutil"
+            let arguments = ["image", "create", "from", sourceDir, outputPath]
+            super.init(tool, arguments: arguments)
+        } else {
+            let tool = "/usr/bin/hdiutil"
+            let arguments = ["create", "-fs", "HFS+", "-srcfolder", sourceDir, outputPath]
+            super.init(tool, arguments: arguments)
+        }
     }
 
     override func processError(_ str: String) {
