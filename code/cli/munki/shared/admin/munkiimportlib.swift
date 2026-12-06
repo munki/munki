@@ -596,15 +596,52 @@ func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict,
 
 /// A subclass of ProcessRunner to create disk images
 class HdiUtilCreateFromFolderRunner: ProcessRunner {
+    var wrapperDir: String?
+
     init(sourceDir: String, outputPath: String) {
         if #available(macOS 27, *) {
-            let tool = "/usr/sbin/diskutil"
-            let arguments = ["image", "create", "from", sourceDir, outputPath]
-            super.init(tool, arguments: arguments)
-        } else {
-            let tool = "/usr/bin/hdiutil"
-            let arguments = ["create", "-fs", "HFS+", "-srcfolder", sourceDir, outputPath]
-            super.init(tool, arguments: arguments)
+            // An awful hack to get around the fact that using `diskutil image create from`
+            // when pointed at an application bundle (or a bundle-style package) will create
+            // a disk image containing the _contents_ of the app bundle, and not a disk image
+            // containing the app bundle itself.
+            //
+            // We make a temp wrapper directory, and then use cp -cpR to APFS "clone" the item
+            // so that it does not take up additional disk space and preserves the original
+            // timestamps, permissions, and extended attributes.
+            // (We could use FileManager's copyItem, but that requires a lot more work to also
+            // preserve timestamps, permissions, and extended attributes. Like I said, this is
+            // an awful hack.)
+            // We then create a disk image of the wrapper directory.
+            //
+            // One positive side-effect of this approach is we can now create disk images
+            // of apps in /Applications without triggering an admin authentication dialog.
+            wrapperDir = TempDir.shared.makeTempDir()
+            if let wrapperDir {
+                let result = runCLI("/bin/cp", arguments: ["-cpR", sourceDir, wrapperDir])
+                if result.exitcode == 0 {
+                    let volName = (baseName(sourceDir) as NSString).deletingPathExtension
+                    let tool = "/usr/sbin/diskutil"
+                    let arguments = [
+                        "image", "create", "from", "--volumeName", volName, wrapperDir, outputPath,
+                    ]
+                    super.init(tool, arguments: arguments)
+                    return
+                }
+            }
+        }
+        // fallback to hdiutil for pre-macOS 27, and if creating the wrapper directory or item
+        // clone fails
+        let tool = "/usr/bin/hdiutil"
+        let arguments = ["create", "-fs", "HFS+", "-srcfolder", sourceDir, outputPath]
+        super.init(tool, arguments: arguments)
+    }
+
+    deinit {
+        // make sure the task gets terminated
+        cancel()
+        // if we made an APFS clone in a wrapper directory, remove it
+        if let wrapperDir {
+            try? FileManager.default.removeItem(atPath: wrapperDir)
         }
     }
 

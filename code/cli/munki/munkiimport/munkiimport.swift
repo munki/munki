@@ -117,6 +117,12 @@ struct MunkiImport: AsyncParsableCommand {
         let sigtermSrc = installSignalHandler(SIGTERM, cleanUpFunction: cleanupReadline)
         sigtermSrc.activate()
 
+        // No matter how we exit this function,
+        // clean up our temp dir which might contain a dmg we built
+        defer {
+            TempDir.shared.cleanUp()
+        }
+
         if munkiImportOptions.configure {
             let promptList = [
                 ("repo_url", "Repo URL (example: afp://munki.example.com/repo)"),
