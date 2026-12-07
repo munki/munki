@@ -118,7 +118,7 @@ struct MunkiImport: AsyncParsableCommand {
         sigtermSrc.activate()
 
         // No matter how we exit this function,
-        // clean up our temp dir which might contain a dmg we built
+        // clean up our temp dir which might contain dmgs we built
         defer {
             TempDir.shared.cleanUp()
         }

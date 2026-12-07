@@ -250,7 +250,7 @@ func installFromDirectory(_ directoryPath: String, options: PlistDict = [:]) asy
             let itempath = (directoryPath as NSString).appendingPathComponent(item)
             if hasValidDiskImageExt(item) {
                 display.info("Mounting disk image \(item)")
-                guard let mountpoint = try? mountdmg(itempath, useShadow: true, skipVerification: true) else {
+                guard let mountpoint = try? mountdmg(itempath, skipVerification: true) else {
                     display.error("No filesystems mounted from \(item)")
                     return (-1, false)
                 }

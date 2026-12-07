@@ -255,6 +255,40 @@ struct baseNameTests {
     }
 }
 
+struct pathBaseNameTests {
+    @Test func absolutePathReturnsExpected() {
+        #expect(pathBaseName("/tmp/foo") == "foo")
+    }
+
+    @Test func relativePathReturnsExpected() {
+        #expect(pathBaseName("tmp/foo") == "foo")
+    }
+
+    @Test func rootReturnsExpected() {
+        #expect(pathBaseName("/") == "/")
+    }
+
+    @Test func trailingSlashIsIgnored() {
+        #expect(pathBaseName("/tmp/foo.app/") == "foo.app")
+    }
+
+    @Test func spacesArePreserved() {
+        #expect(pathBaseName("/tmp/My App.app") == "My App.app")
+    }
+
+    @Test func hashIsPreserved() {
+        #expect(pathBaseName("/tmp/foo#1.app") == "foo#1.app")
+    }
+
+    @Test func questionMarkIsPreserved() {
+        #expect(pathBaseName("/tmp/what?.pkg") == "what?.pkg")
+    }
+
+    @Test func percentEscapesAreNotDecoded() {
+        #expect(pathBaseName("/tmp/a%20b.pkg") == "a%20b.pkg")
+    }
+}
+
 struct dirNameTests {
     @Test func absolutePathReturnsExpected() {
         #expect(dirName("/tmp/foo") == "/tmp")

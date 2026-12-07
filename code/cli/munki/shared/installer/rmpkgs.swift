@@ -462,40 +462,6 @@ func removePkgReceipts(pkgKeys: [String], updateApplePkgDB: Bool = true) throws 
     displayPercentDone(current: taskCount, maximum: taskCount)
 }
 
-/// Returns true if path is a bundle-style directory.
-func pathIsBundle(_ path: String) -> Bool {
-    let bundleExtensions = [".action",
-                            ".app",
-                            ".bundle",
-                            ".clr",
-                            ".colorPicker",
-                            ".component",
-                            ".dictionary",
-                            ".docset",
-                            ".framework",
-                            ".fs",
-                            ".kext",
-                            ".loginPlugin",
-                            ".mdiimporter",
-                            ".monitorPanel",
-                            ".mpkg",
-                            ".osax",
-                            ".pkg",
-                            ".plugin",
-                            ".prefPane",
-                            ".qlgenerator",
-                            ".saver",
-                            ".service",
-                            ".slideSaver",
-                            ".SpeechRecognizer",
-                            ".SpeechSynthesizer",
-                            ".SpeechVoice",
-                            ".spreporter",
-                            ".wdgt"]
-    return pathIsDirectory(path) &&
-        bundleExtensions.contains((path as NSString).pathExtension)
-}
-
 /// Check the path to see if it's inside a bundle.
 func pathIsInsideBundle(_ path: String) -> Bool {
     var currentPath = path

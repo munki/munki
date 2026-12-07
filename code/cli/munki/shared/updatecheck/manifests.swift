@@ -515,7 +515,7 @@ func processManifest(
     manifestName: String? = nil,
     includeChain: [String] = []
 ) async throws {
-    let name = manifestName ?? baseName(manifestPath)
+    let name = manifestName ?? pathBaseName(manifestPath)
     display.debug1("** Processing manifest \(name) for \(key)")
     if let manifestdata = manifestData(manifestPath) {
         try await processManifest(

@@ -183,7 +183,7 @@ func getKeychainPath() -> String {
     // We only care about the filename, not the path
     // if we have an odd path that appears to be all directory and no
     // file name, revert to default filename
-    keychainName = baseName(keychainName)
+    keychainName = pathBaseName(keychainName)
     if keychainName.isEmpty {
         keychainName = DEFAULT_KEYCHAIN_NAME
     }
