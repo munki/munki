@@ -250,6 +250,13 @@ func installFromDirectory(_ directoryPath: String, options: PlistDict = [:]) asy
             let itempath = (directoryPath as NSString).appendingPathComponent(item)
             if hasValidDiskImageExt(item) {
                 display.info("Mounting disk image \(item)")
+                // Note: we used to pass `useShadow: true` to the `mountdmg` function here.
+                // That behavior dates back to when we supported the proprietary Adobe installation
+                // methods and when we supported suppressing bundle relocation relocation for
+                // bundle-style packages -- in both cases we made modifications to installation files,
+                // which required treating otherwise read-only disk images as writable.
+                // Munki 7 does not support either of the above options, and so we should be able to
+                // always mount our disk images as read-only
                 guard let mountpoint = try? mountdmg(itempath, skipVerification: true) else {
                     display.error("No filesystems mounted from \(item)")
                     return (-1, false)

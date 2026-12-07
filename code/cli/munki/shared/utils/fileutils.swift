@@ -197,8 +197,8 @@ func cleanUpDir(_ dirPath: String, keeping keepList: [String]) {
     }
 }
 
-/// Return a basename string; String is treated as a URL string,
-/// falls back to a.
+/// Return a basename string; String is treated as a URL string;
+/// falls back to treating the string as a path if it won't parse as a URL.
 /// Examples:
 ///    "http://foo/bar/path/foo.dmg" => "foo.dmg"
 ///    "/path/foo.dmg" => "foo.dmg"
