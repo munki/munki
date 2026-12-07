@@ -213,7 +213,9 @@ func detachDevices(_ devEntries: [String]) {
 
 /// Attempts to mount the dmg at dmgpath
 /// and returns the first item in the list of mountpoints
-/// If useShadow is true, mount image with shadow file
+/// If useShadow is true, mount image with shadow file.
+///     - Currently this parameter is not used anywhere in Munki; it has been in the past.
+///     - We may be able to remove this in the future
 /// If randomMountpoint, mount at random dir under /tmp
 /// If readOnly, mount the image as read-only (even if it's a r/w disk image)
 func mountdmg(_ dmgPath: String,
@@ -431,7 +433,7 @@ class DiskImageCreateFromFolderRunner: ProcessRunner {
     override func processOutput(_ str: String) {
         super.processOutput(str)
         print(str, terminator: "")
-        fflush(stderr)
+        fflush(stdout)
     }
 }
 
