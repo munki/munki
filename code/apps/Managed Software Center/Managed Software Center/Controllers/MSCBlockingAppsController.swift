@@ -424,9 +424,7 @@ class MSCBlockingAppsController: NSObject {
         )
         quitButton.translatesAutoresizingMaskIntoConstraints = false
         quitButton.bezelStyle = .rounded
-        if #available(macOS 11.0, *) {
-            quitButton.controlSize = .large
-        }
+        quitButton.controlSize = .large
         quitButton.keyEquivalent = "\r"
         mainStackView.addArrangedSubview(quitButton)
         quitAppsButton = quitButton
@@ -439,9 +437,7 @@ class MSCBlockingAppsController: NSObject {
             )
             updateOthersButton.translatesAutoresizingMaskIntoConstraints = false
             updateOthersButton.bezelStyle = .rounded
-            if #available(macOS 11.0, *) {
-                updateOthersButton.controlSize = .large
-            }
+            updateOthersButton.controlSize = .large
             updateOthersButton.isEnabled = nonBlockedItemsPending
             mainStackView.addArrangedSubview(updateOthersButton)
             updateOtherItemsButton = updateOthersButton
@@ -454,9 +450,7 @@ class MSCBlockingAppsController: NSObject {
         )
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.bezelStyle = .rounded
-        if #available(macOS 11.0, *) {
-            cancelButton.controlSize = .large
-        }
+        cancelButton.controlSize = .large
         cancelButton.keyEquivalent = "\u{1B}"
         mainStackView.addArrangedSubview(cancelButton)
 
@@ -604,19 +598,18 @@ class MSCBlockingAppsController: NSObject {
                 }
             }
             // if no icon, use generic icon
-            if #available(macOS 11.0, *) {
-                if iconView.image == nil {
-                    let utType: UTType?
-                    if app.path.hasSuffix(".app") {
-                        utType = UTType(filenameExtension: "app")
-                    } else {
-                        utType = UTType.unixExecutable
-                    }
-                    if let utType {
-                        iconView.image = NSWorkspace.shared.icon(for: utType)
-                    }
+            if iconView.image == nil {
+                let utType: UTType?
+                if app.path.hasSuffix(".app") {
+                    utType = UTType(filenameExtension: "app")
+                } else {
+                    utType = UTType.unixExecutable
+                }
+                if let utType {
+                    iconView.image = NSWorkspace.shared.icon(for: utType)
                 }
             }
+
             // if we're running on pre-macOS 11 or can't get an icon via UTType
             if iconView.image == nil {
                 // Fallback on earlier versions

@@ -62,7 +62,7 @@ extension MainWindowController: NSOutlineViewDelegate {
             image.isTemplate = true
             view.imgView.image = image
             view.imgView.contentTintColor = isSelected ? .controlAccentColor : .secondaryLabelColor
-        } else if #available(macOS 11.0, *) {
+        } else {
             if let image = NSImage(systemSymbolName: sidebarItem.icon, accessibilityDescription: nil) {
                 image.isTemplate = true
                 view.imgView.image = image
@@ -70,8 +70,6 @@ extension MainWindowController: NSOutlineViewDelegate {
             } else {
                 view.imgView.image = nil
             }
-        } else {
-            view.imgView.image = nil
         }
 
         return view

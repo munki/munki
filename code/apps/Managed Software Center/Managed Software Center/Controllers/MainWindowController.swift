@@ -142,24 +142,22 @@ class MainWindowController: NSWindowController {
     /// Then attempts to read the config from custom client resources
     /// Falls back to the default.
     func getCustomSidebarConfig() -> [[String: Any]] {
-        if #available(macOS 11.0, *) {
-            // enable custom sidebar items if 11.0 or later
-            // because SF Symbols only supported on 11.0 or later
-            //
-            // try preferences (includes managed prefs)
-            if let sidebarConfig = munkiPref("CustomSidebarItems") as? [[String: Any]] {
-                return sidebarConfig
-            }
-            // try custom client resources
-            let customSidebarConfigPath = NSString.path(withComponents: [html_dir(), "custom/sidebar.plist"])
-            if FileManager.default.fileExists(atPath: customSidebarConfigPath) {
-                if let plist = try? readPlist(customSidebarConfigPath) as? [String: Any] {
-                    if let sidebarConfig = plist["CustomSidebarItems"] as? [[String: Any]] {
-                        return sidebarConfig
-                    }
-                } else {
-                    // TODO: log error reading plist
+        // SF Symbols only supported on 11.0 or later
+        // but now deployment target is macOS 12.0
+        //
+        // try preferences (includes managed prefs)
+        if let sidebarConfig = munkiPref("CustomSidebarItems") as? [[String: Any]] {
+            return sidebarConfig
+        }
+        // try custom client resources
+        let customSidebarConfigPath = NSString.path(withComponents: [html_dir(), "custom/sidebar.plist"])
+        if FileManager.default.fileExists(atPath: customSidebarConfigPath) {
+            if let plist = try? readPlist(customSidebarConfigPath) as? [String: Any] {
+                if let sidebarConfig = plist["CustomSidebarItems"] as? [[String: Any]] {
+                    return sidebarConfig
                 }
+            } else {
+                // TODO: log error reading plist
             }
         }
         // default (standard) sidebar
@@ -744,33 +742,21 @@ class MainWindowController: NSWindowController {
             replacementWebView.autoresizingMask = webViewPlaceholder.autoresizingMask
 
             replacementWebView.allowsBackForwardNavigationGestures = false
-            if #available(OSX 10.12, *) {
-                replacementWebView.setValue(false, forKey: "drawsBackground")
-            }
+            replacementWebView.setValue(false, forKey: "drawsBackground")
             replacementWebView.translatesAutoresizingMaskIntoConstraints = false
 
             // replace the placeholder in the window view with the real webview
             superview.replaceSubview(webViewPlaceholder, with: replacementWebView)
 
             webView = replacementWebView
-            if #available(macOS 11.0, *) {
-                let safeGuide = superview.safeAreaLayoutGuide
-                NSLayoutConstraint.activate([
-                    webView.leadingAnchor.constraint(equalTo: safeGuide.leadingAnchor),
-                    webView.trailingAnchor.constraint(equalTo: safeGuide.trailingAnchor),
-                    webView.topAnchor.constraint(equalTo: superview.topAnchor),
-                    webView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
-                ])
-            } else {
-                // Fallback on earlier versions
-                NSLayoutConstraint.activate([
-                    webView.leadingAnchor.constraint(equalTo: superview.leadingAnchor),
-                    webView.trailingAnchor.constraint(equalTo: superview.trailingAnchor),
-                    webView.topAnchor.constraint(equalTo: superview.topAnchor),
-                    webView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
-                ])
-            }
-            
+            let safeGuide = superview.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                webView.leadingAnchor.constraint(equalTo: safeGuide.leadingAnchor),
+                webView.trailingAnchor.constraint(equalTo: safeGuide.trailingAnchor),
+                webView.topAnchor.constraint(equalTo: superview.topAnchor),
+                webView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
+            ])
+
             webView.navigationDelegate = self
         }
     }
@@ -1308,17 +1294,9 @@ class MainWindowController: NSWindowController {
     }
     
     func clearCache() {
-        if #available(OSX 10.10, *) {
-            let os_vers = OperatingSystemVersion(majorVersion: 10, minorVersion: 11, patchVersion: 0)
-            if ProcessInfo().isOperatingSystemAtLeast(os_vers) {
-                let cacheDataTypes = Set([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
-                let dateFrom = Date.init(timeIntervalSince1970: 0)
-                WKWebsiteDataStore.default().removeData(ofTypes: cacheDataTypes, modifiedSince: dateFrom, completionHandler: {})
-                return
-            }
-        }
-        // Fallback on earlier versions
-        URLCache.shared.removeAllCachedResponses()
+        let cacheDataTypes = Set([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
+        let dateFrom = Date.init(timeIntervalSince1970: 0)
+        WKWebsiteDataStore.default().removeData(ofTypes: cacheDataTypes, modifiedSince: dateFrom, completionHandler: {})
     }
     
     func displayPreInstallUninstallAlert(_ alert: PlistDict, action: @escaping (String)->Void, item: String) {

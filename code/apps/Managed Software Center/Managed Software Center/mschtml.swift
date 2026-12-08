@@ -20,20 +20,9 @@ extension Array {
 
 func interfaceTheme() -> String {
     // Returns "dark" if using Dark Mode, otherwise "light"
-    if #available(OSX 10.15, *) {
-        let appearanceDescription = NSApplication.shared.effectiveAppearance.debugDescription.lowercased()
-        if appearanceDescription.contains("dark") {
-            return "dark"
-        }
-    } else {
-        let os_vers = OperatingSystemVersion(majorVersion: 10, minorVersion: 14, patchVersion: 0)
-        if ProcessInfo().isOperatingSystemAtLeast(os_vers) || UserDefaults.standard.bool(forKey: "AllowDarkModeOnUnsupportedOSes") {
-            if let appleInterfaceStyle = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") {
-                if appleInterfaceStyle.lowercased().contains("dark") {
-                    return "dark"
-                }
-            }
-        }
+    let appearanceDescription = NSApplication.shared.effectiveAppearance.debugDescription.lowercased()
+    if appearanceDescription.contains("dark") {
+        return "dark"
     }
     return "light"
 }
