@@ -28,10 +28,6 @@ extension MainWindowController: NSOutlineViewDataSource {
         return MSCTableRowView(frame: NSZeroRect);
     }
     
-    func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) {
-        rowView.selectionHighlightStyle = .sourceList
-    }
-    
     func outlineViewSelectionDidChange(_ notification: Notification) {
         sidebarList.enumerateAvailableRowViews { rowView, row in
             if let cellView = rowView.view(atColumn: 0) as? MSCTableCellView {
