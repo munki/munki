@@ -742,42 +742,16 @@ class MainWindowController: NSWindowController {
             // init our webview
             let replacementWebView = MSCWebView(frame: webViewPlaceholder.frame, configuration: webConfiguration)
             replacementWebView.autoresizingMask = webViewPlaceholder.autoresizingMask
-            //replacementWebView.translatesAutoresizingMaskIntoConstraints = false  // we'll add them later, by hand
+
             replacementWebView.allowsBackForwardNavigationGestures = false
             if #available(OSX 10.12, *) {
                 replacementWebView.setValue(false, forKey: "drawsBackground")
             }
             replacementWebView.translatesAutoresizingMaskIntoConstraints = false
-            /*
-            // TODO: remove this when Xcode 26 ships and we require it to build
-            // we use this stupid condition because PermissionKit was introduced in the macOS 26 SDK
-            // and there's no other straightforward way to do conditional compilation based on SDK
-            // availability
-            #if canImport(PermissionKit)
-            if #available(macOS 26.0, *) {
-                // replace the placeholder in the window view with
-                // a background extension view containing the webview
-                let backgroundExtensionView = NSBackgroundExtensionView()
-                backgroundExtensionView.frame = superview.frame
-                backgroundExtensionView.automaticallyPlacesContentView = false
-                backgroundExtensionView.contentView = replacementWebView
-                backgroundExtensionView.translatesAutoresizingMaskIntoConstraints = false
-                superview.replaceSubview(webViewPlaceholder, with: backgroundExtensionView)
-                NSLayoutConstraint.activate([
-                    backgroundExtensionView.leadingAnchor.constraint(equalTo: superview.leadingAnchor),
-                    backgroundExtensionView.trailingAnchor.constraint(equalTo: superview.trailingAnchor),
-                    backgroundExtensionView.topAnchor.constraint(equalTo: superview.topAnchor),
-                    backgroundExtensionView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
-                ])
-            } else {
-                // replace the placeholder in the window view with the real webview
-                superview.replaceSubview(webViewPlaceholder, with: replacementWebView)
-            }
-            #else
-            */
+
             // replace the placeholder in the window view with the real webview
             superview.replaceSubview(webViewPlaceholder, with: replacementWebView)
-            //#endif
+
             webView = replacementWebView
             if #available(macOS 11.0, *) {
                 let safeGuide = superview.safeAreaLayoutGuide
