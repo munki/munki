@@ -276,7 +276,7 @@ func checkForUpdates(clientID: String? = nil, localManifestPath: String? = nil) 
     var mainManifestName = ""
     if let localManifestPath {
         mainManifestPath = localManifestPath
-        mainManifestName = baseName(localManifestPath)
+        mainManifestName = pathBaseName(localManifestPath)
     } else {
         do {
             (mainManifestPath, mainManifestName) = try getPrimaryManifest(alternateIdentifier: clientID)

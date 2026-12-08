@@ -91,9 +91,9 @@ func validateSourceAndDestination(mountpoint: String, item: PlistDict) -> (Bool,
     // source_item if not.
     var fullDestinationPath = ""
     if destinationItemName.isEmpty {
-        fullDestinationPath = (destinationPath as NSString).appendingPathComponent(baseName(sourceItemName))
+        fullDestinationPath = (destinationPath as NSString).appendingPathComponent(pathBaseName(sourceItemName))
     } else {
-        fullDestinationPath = (destinationPath as NSString).appendingPathComponent(baseName(destinationItemName))
+        fullDestinationPath = (destinationPath as NSString).appendingPathComponent(pathBaseName(destinationItemName))
     }
     return (true, sourceItemPath, fullDestinationPath)
 }

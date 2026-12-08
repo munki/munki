@@ -194,9 +194,9 @@ func getOSInstallerPath(_ iteminfo: PlistDict) -> String? {
     }
     // destinationPath should path to the directory the item should be copied to
     if destinationItem.isEmpty {
-        return (destinationPath as NSString).appendingPathComponent(baseName(sourceItem))
+        return (destinationPath as NSString).appendingPathComponent(pathBaseName(sourceItem))
     }
-    return (destinationPath as NSString).appendingPathComponent(baseName(destinationItem))
+    return (destinationPath as NSString).appendingPathComponent(pathBaseName(destinationItem))
 }
 
 /// Creates a dict describing a staged OS installer

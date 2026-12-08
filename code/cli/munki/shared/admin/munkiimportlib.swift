@@ -594,49 +594,6 @@ func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict,
     return [String]()
 }
 
-/// A subclass of ProcessRunner to create disk images
-class HdiUtilCreateFromFolderRunner: ProcessRunner {
-    init(sourceDir: String, outputPath: String) {
-        let tool = "/usr/bin/hdiutil"
-        let arguments = ["create", "-fs", "HFS+", "-srcfolder", sourceDir, outputPath]
-        super.init(tool, arguments: arguments)
-    }
-
-    override func processError(_ str: String) {
-        super.processError(str)
-        printStderr(str, terminator: "")
-        fflush(stderr)
-    }
-
-    override func processOutput(_ str: String) {
-        super.processOutput(str)
-        print(str, terminator: "")
-        fflush(stderr)
-    }
-}
-
-/// Wraps dirPath (generally an app bundle or bundle-style pkg into a disk image.
-/// Returns path to the created dmg file
-/// It can take a while, depending on the size of the item
-func makeDmg(_ dirPath: String) -> String {
-    let itemname = (dirPath as NSString).lastPathComponent
-    print("Making disk image containing \(itemname)...")
-    let dmgName = (itemname as NSString).deletingPathExtension + ".dmg"
-    guard let tmpDir = TempDir.shared.makeTempDir() else {
-        printStderr("Disk image creation failed: Can't get a temporary directory")
-        return ""
-    }
-    let dmgPath = (tmpDir as NSString).appendingPathComponent(dmgName)
-    let dmgCreator = HdiUtilCreateFromFolderRunner(sourceDir: dirPath, outputPath: dmgPath)
-    dmgCreator.run()
-    if dmgCreator.results.exitcode != 0 {
-        printStderr("Disk image creation failed.")
-        return ""
-    }
-    print("Disk image created at: \(dmgPath)")
-    return dmgPath
-}
-
 /// Prompts the user for a subdirectory for the pkg and pkginfo
 func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> String {
     var existingSubdirs: Set<String> = []

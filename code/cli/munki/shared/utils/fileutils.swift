@@ -88,6 +88,40 @@ func pathIsExecutableFile(_ path: String) -> Bool {
     return false
 }
 
+/// Returns true if path is a bundle-style directory.
+func pathIsBundle(_ path: String) -> Bool {
+    let bundleExtensions = ["action",
+                            "app",
+                            "bundle",
+                            "clr",
+                            "colorPicker",
+                            "component",
+                            "dictionary",
+                            "docset",
+                            "framework",
+                            "fs",
+                            "kext",
+                            "loginPlugin",
+                            "mdiimporter",
+                            "monitorPanel",
+                            "mpkg",
+                            "osax",
+                            "pkg",
+                            "plugin",
+                            "prefPane",
+                            "qlgenerator",
+                            "saver",
+                            "service",
+                            "slideSaver",
+                            "SpeechRecognizer",
+                            "SpeechSynthesizer",
+                            "SpeechVoice",
+                            "spreporter",
+                            "wdgt"]
+    return pathIsDirectory(path) &&
+        bundleExtensions.contains((path as NSString).pathExtension)
+}
+
 /// Returns size of file in bytes
 func getSizeOfFile(_ path: String) -> Int {
     if let attributes = try? FileManager.default.attributesOfItem(atPath: path) {
@@ -163,7 +197,8 @@ func cleanUpDir(_ dirPath: String, keeping keepList: [String]) {
     }
 }
 
-/// Return a basename string.
+/// Return a basename string; String is treated as a URL string;
+/// falls back to treating the string as a path if it won't parse as a URL.
 /// Examples:
 ///    "http://foo/bar/path/foo.dmg" => "foo.dmg"
 ///    "/path/foo.dmg" => "foo.dmg"
@@ -173,6 +208,16 @@ func baseName(_ str: String) -> String {
     } else {
         return (str as NSString).lastPathComponent
     }
+}
+
+/// Return the last component of a filesystem path.
+/// Unlike baseName, the string is never interpreted as a URL, so characters like
+/// '#', '?' and '%' in file names are preserved.
+/// Examples:
+///    "/path/foo#1.dmg" => "foo#1.dmg"
+///    "/path/a%20b.pkg" => "a%20b.pkg"
+func pathBaseName(_ path: String) -> String {
+    return (path as NSString).lastPathComponent
 }
 
 /// Return a dirname string.
