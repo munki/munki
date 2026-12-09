@@ -142,8 +142,7 @@ class MainWindowController: NSWindowController {
     /// Then attempts to read the config from custom client resources
     /// Falls back to the default.
     func getCustomSidebarConfig() -> [[String: Any]] {
-        // SF Symbols only supported on 11.0 or later
-        // but now deployment target is macOS 12.0
+        // Note: SF Symbols are only supported on 11.0 or later
         //
         // try preferences (includes managed prefs)
         if let sidebarConfig = munkiPref("CustomSidebarItems") as? [[String: Any]] {
