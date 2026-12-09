@@ -1467,18 +1467,6 @@ func someUpdatesDontRequireLogoutOrRestart() -> Bool {
     return filteredUpdates.count > 0
 }
 
-func appleUpdatesRequireRestartOnMojaveAndUp() -> Bool {
-    // Return true if any item in the apple update list requires a restart
-    let os_vers = OperatingSystemVersion(majorVersion: 10, minorVersion: 14, patchVersion: 0)
-    if ProcessInfo().isOperatingSystemAtLeast(os_vers) {
-        let requiresRestart = getAppleUpdates().filter(
-                { ($0["RestartAction"] as? String ?? "").hasSuffix("Restart") }
-            ).count > 0
-        return requiresRestart
-    }
-    return false
-}
-
 func appleUpdatesMustBeDoneWithSystemPreferences() -> Bool {
     // in Munki 7 we always do them with System Settings/System Preferences
     return true

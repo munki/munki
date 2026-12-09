@@ -609,10 +609,8 @@ class MSCBlockingAppsController: NSObject {
                     iconView.image = NSWorkspace.shared.icon(for: utType)
                 }
             }
-
-            // if we're running on pre-macOS 11 or can't get an icon via UTType
+            // if we can't get an icon via UTType
             if iconView.image == nil {
-                // Fallback on earlier versions
                 iconView.image = NSImage(contentsOf: URL(
                     fileURLWithPath: "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns")
                 )
