@@ -163,41 +163,41 @@ extension GenericItem {
 
     func addGeneralLabels() {
         // adds localized labels for Software, Categories, My Items and Updates to html pages
-        my["SoftwareLabel"] = NSLocalizedString("Software", comment: "Software label")
-        my["CategoriesLabel"] = NSLocalizedString("Categories", comment: "Categories label")
-        my["MyItemsLabel"] = NSLocalizedString("My Items", comment: "My Items label")
-        my["UpdatesLabel"] = NSLocalizedString("Updates", comment: "Updates label")
+        my["SoftwareLabel"] = MSCLocalizedString("Software", comment: "Software label")
+        my["CategoriesLabel"] = MSCLocalizedString("Categories", comment: "Categories label")
+        my["MyItemsLabel"] = MSCLocalizedString("My Items", comment: "My Items label")
+        my["UpdatesLabel"] = MSCLocalizedString("Updates", comment: "Updates label")
     }
 
     func addDetailSidebarLabels() {
         // adds localized labels for the detail view sidebars
-        my["informationLabel"] = NSLocalizedString(
+        my["informationLabel"] = MSCLocalizedString(
             "Information", comment: "Sidebar Information label")
-        my["categoryLabel"] = NSLocalizedString(
+        my["categoryLabel"] = MSCLocalizedString(
             "Category:", comment: "Sidebar Category label").trimmingCharacters(
                 in: CharacterSet(charactersIn: ":"))
-        my["versionLabel"] = NSLocalizedString(
+        my["versionLabel"] = MSCLocalizedString(
             "Version:", comment: "Sidebar Version label").trimmingCharacters(
                 in: CharacterSet(charactersIn: ":"))
-        my["sizeLabel"] = NSLocalizedString(
+        my["sizeLabel"] = MSCLocalizedString(
             "Size:", comment: "Sidebar Size label").trimmingCharacters(
                 in: CharacterSet(charactersIn: ":"))
-        my["developerLabel"] = NSLocalizedString(
+        my["developerLabel"] = MSCLocalizedString(
             "Developer:", comment: "Sidebar Developer label").trimmingCharacters(
                 in: CharacterSet(charactersIn: ":"))
-        my["statusLabel"] = NSLocalizedString(
+        my["statusLabel"] = MSCLocalizedString(
             "Status:", comment: "Sidebar Status label").trimmingCharacters(
                 in: CharacterSet(charactersIn: ":"))
-        my["moreByDeveloperLabel"] = NSLocalizedString(
+        my["moreByDeveloperLabel"] = MSCLocalizedString(
             "More by %@", comment: "Sidebar More By Developer label")
-        my["moreInCategoryLabel"] = NSLocalizedString(
+        my["moreInCategoryLabel"] = MSCLocalizedString(
             "More in %@", comment: "Sidebar More In Category label")
-        my["typeLabel"] = NSLocalizedString(
+        my["typeLabel"] = MSCLocalizedString(
             "Type", comment: "Sidebar Type label")
-        my["dueLabel"] = NSLocalizedString(
+        my["dueLabel"] = MSCLocalizedString(
             "Due:", comment: "Sidebar Due label").trimmingCharacters(
                 in: CharacterSet(charactersIn: ":"))
-        my["seeAllLocalizedString"] = NSLocalizedString("See All", comment: "See All link text")
+        my["seeAllLocalizedString"] = MSCLocalizedString("See All", comment: "See All link text")
     }
     
     func addMoreInCategory(of item: GenericItem, fromItems items: [GenericItem]) {
@@ -266,9 +266,9 @@ extension GenericItem {
 func buildItemNotFoundPage(_ page_name: String) throws {
     // Build item not found page
     let page = GenericItem([String:String]())
-    page["item_not_found_title"] = NSLocalizedString(
+    page["item_not_found_title"] = MSCLocalizedString(
         "Not Found", comment: "Item Not Found title")
-    page["item_not_found_message"] = NSLocalizedString(
+    page["item_not_found_message"] = MSCLocalizedString(
         "Cannot display the requested item.", comment: "Item Not Found message")
     let footer = getRawTemplate("footer_template.html")
     try generatePage(named: page_name,
@@ -313,7 +313,7 @@ func buildListPage(category: String = "",
     var category = category
     let items = getOptionalInstallItems()
     
-    var header = NSLocalizedString("All items", comment: "AllItemsHeaderText")
+    var header = MSCLocalizedString("All items", comment: "AllItemsHeaderText")
     var page_name = "category-all.html"
     if category == "all" {
         category = ""
@@ -332,15 +332,15 @@ func buildListPage(category: String = "",
     
     let featured_items = items.filter({ $0["featured"] as? Bool == true })
     if !featured_items.isEmpty && category.isEmpty && developer.isEmpty && filter.isEmpty {
-        header  = NSLocalizedString("Featured items",
+        header  = MSCLocalizedString("Featured items",
                                     comment: "FeaturedItemsHeaderText")
     }
     
     // make HTML for Categories pop-up menu
-    var all_categories_label = NSLocalizedString("All Categories",
+    var all_categories_label = MSCLocalizedString("All Categories",
                                                  comment: "AllCategoriesLabel")
     if !featured_items.isEmpty {
-        all_categories_label = NSLocalizedString("Featured", comment: "FeaturedLabel")
+        all_categories_label = MSCLocalizedString("Featured", comment: "FeaturedLabel")
     }
     var categories_html = "<option>\(all_categories_label)</option>\n"
     if category.isEmpty {
@@ -462,30 +462,30 @@ func buildListPageItemsHTML(category: String = "",
         let no_results_template = getTemplate("no_results_template.html")
         let alert = BaseItem()
         if !filter.isEmpty {
-            alert["primary_results_text"] = NSLocalizedString(
+            alert["primary_results_text"] = MSCLocalizedString(
                 "Your search had no results.",
                 comment: "No Search Results primary text")
-            alert["secondary_results_text"] = NSLocalizedString(
+            alert["secondary_results_text"] = MSCLocalizedString(
                 "Try searching again.", comment: "No Search Results secondary text")
         } else if !category.isEmpty {
-            alert["primary_results_text"] = NSLocalizedString(
+            alert["primary_results_text"] = MSCLocalizedString(
                 "There are no items in this category.",
                 comment: "No Category Results primary text")
-            alert["secondary_results_text"] = NSLocalizedString(
+            alert["secondary_results_text"] = MSCLocalizedString(
                 "Try selecting another category.",
                 comment: "No Category Results secondary text")
         } else if !developer.isEmpty {
-            alert["primary_results_text"] = NSLocalizedString(
+            alert["primary_results_text"] = MSCLocalizedString(
                 "There are no items from this developer.",
                 comment: "No Developer Results primary text")
-            alert["secondary_results_text"] = NSLocalizedString(
+            alert["secondary_results_text"] = MSCLocalizedString(
                 "Try selecting another developer.",
                 comment: "No Developer Results secondary text")
         } else {
-            alert["primary_results_text"] = NSLocalizedString(
+            alert["primary_results_text"] = MSCLocalizedString(
                 "There are no available software items.",
                 comment: "No Items primary text")
-            alert["secondary_results_text"] = NSLocalizedString(
+            alert["secondary_results_text"] = MSCLocalizedString(
                 "Try again later.",
                 comment: "No Items secondary text")
         }
@@ -504,7 +504,7 @@ func buildCategoriesPage() throws {
         }
     }
     
-    let all_categories_label = NSLocalizedString("All Categories", comment: "AllCategoriesLabel")
+    let all_categories_label = MSCLocalizedString("All Categories", comment: "AllCategoriesLabel")
     var categories_html = "<option selected>\(all_categories_label)</option>\n"
     for item in category_list.sorted() {
         categories_html += "<option>\(item)</option>\n"
@@ -513,7 +513,7 @@ func buildCategoriesPage() throws {
     let page = GenericItem()
     page["list_items"] = buildCategoryItemsHTML()
     page["category_items"] = categories_html
-    page["header_text"] = NSLocalizedString("Categories", comment: "Categories label")
+    page["header_text"] = MSCLocalizedString("Categories", comment: "Categories label")
     let footer = getRawTemplate("footer_template.html")
     let additional_templates = BaseItem(
         ["showcase": "<div class=\"showcase-empty-placeholder\"></div>",
@@ -541,10 +541,10 @@ func buildCategoryItemsHTML() -> String {
         // no items
         let status_results_template = getTemplate("no_results_template.html")
         let alert = BaseItem()
-        alert["primary_results_text"] = NSLocalizedString(
+        alert["primary_results_text"] = MSCLocalizedString(
             "There are no available software items.",
             comment: "No Items primary text")
-        alert["secondary_results_text"] = NSLocalizedString(
+        alert["secondary_results_text"] = MSCLocalizedString(
             "Try again later.",
             comment: "No Items secondary text")
         item_html = status_results_template.substitute(alert)
@@ -587,7 +587,7 @@ func buildCategoryItemsHTML() -> String {
 func buildMyItemsPage() throws {
     // Builds "My Items" page, which shows all current optional items the user has chosen
     let page = GenericItem()
-    page["my_items_header_label"] = NSLocalizedString(
+    page["my_items_header_label"] = MSCLocalizedString(
         "My Items", comment: "My Items label")
     page["myitems_rows"] = buildMyItemsRows()
     
@@ -608,10 +608,10 @@ func buildMyItemsRows() -> String {
     } else {
         let status_results_template = getTemplate("no_results_template.html")
         let alert = BaseItem()
-        alert["primary_results_text"] = NSLocalizedString(
+        alert["primary_results_text"] = MSCLocalizedString(
             "You have no selected software.",
             comment: "No Installed Software primary text")
-        let select_software_msg = NSLocalizedString(
+        let select_software_msg = MSCLocalizedString(
             "Select software to install.",
             comment: "No Installed Software secondary text")
         alert["secondary_results_text"] = (
@@ -712,9 +712,9 @@ func buildUpdatesPage() throws {
     {
         let status_results_template = getTemplate("status_results_template.html")
         let alert = BaseItem()
-        alert["primary_status_text"] = NSLocalizedString(
+        alert["primary_status_text"] = MSCLocalizedString(
             "Your software is up to date.", comment: "No Pending Updates primary text")
-        alert["secondary_status_text"] = NSLocalizedString(
+        alert["secondary_status_text"] = MSCLocalizedString(
             "There is no new software for your computer at this time.",
             comment: "No Pending Updates secondary text")
         alert["hide_progress_bar"] = "hidden"
@@ -724,7 +724,7 @@ func buildUpdatesPage() throws {
         if !apple_update_list.isEmpty {
             page["apple_update_count"] = appleUpdateCountMessage(apple_update_list.count)
             page["apple_update_warning_text"] = getWarningText(forAppleUpdates: true)
-            page["show_apple_updates_label"] = NSLocalizedString(
+            page["show_apple_updates_label"] = MSCLocalizedString(
                 "Show", comment: "Show Apple updates button title")
             page["hide_apple_updates"] = ""
             page["apple_update_rows"] = buildItemListHTML(
@@ -743,7 +743,7 @@ func buildUpdatesPage() throws {
     page["warning_text"] = getWarningText()
     
     // build problem updates table
-    page["problem_updates_header_message"] = NSLocalizedString(
+    page["problem_updates_header_message"] = MSCLocalizedString(
         "Problem updates", comment: "Problem Updates label")
     page["problem_update_rows"] = ""
     if !problem_updates.isEmpty {
@@ -753,7 +753,7 @@ func buildUpdatesPage() throws {
     }
     
     // build other available updates table
-    page["other_updates_header_message"] = NSLocalizedString(
+    page["other_updates_header_message"] = MSCLocalizedString(
         "Other available updates",
         comment: "Other Available Updates label")
     page["other_update_rows"] = ""
@@ -764,10 +764,10 @@ func buildUpdatesPage() throws {
     }
 
     // build suggested removals (optional_uninstalls) table
-    page["optional_uninstalls_header_message"] = NSLocalizedString(
+    page["optional_uninstalls_header_message"] = MSCLocalizedString(
         "Suggested removals",
         comment: "Optional Uninstalls label")
-    page["optional_uninstalls_more_info_text"] = NSLocalizedString(
+    page["optional_uninstalls_more_info_text"] = MSCLocalizedString(
         "These items are no longer recommended or supported by your organization. You should consider removing them.",
         comment: "Optional Uninstalls more info text"
     )
@@ -786,7 +786,7 @@ func buildUpdatesPage() throws {
 
 func buildUpdateStatusPage() throws {
     // generates our update status page
-    let status_title_default = NSLocalizedString("Checking for updates...",
+    let status_title_default = MSCLocalizedString("Checking for updates...",
                                                  comment: "Checking For Updates message")
     let page = GenericItem()
     page["update_rows"] = ""
@@ -812,7 +812,7 @@ func buildUpdateStatusPage() throws {
     let status_results_template = getTemplate("status_results_template.html")
     let alert = BaseItem()
     if status_controller._status_message.isEmpty {
-        alert["primary_status_text"] = NSLocalizedString("Update in progress.",
+        alert["primary_status_text"] = MSCLocalizedString("Update in progress.",
                                                          comment: "Update In Progress primary text")
     } else {
         alert["primary_status_text"] = status_controller._status_message
@@ -841,7 +841,7 @@ func buildUpdateStatusPage() throws {
     
     // don't like this bit as it ties us to yet another object
     page["update_count"] = !main_window_controller._status_title.isEmpty ? main_window_controller._status_title : status_title_default
-    page["install_btn_label"] = NSLocalizedString("Cancel", comment: "Cancel button title/short action text")
+    page["install_btn_label"] = MSCLocalizedString("Cancel", comment: "Cancel button title/short action text")
     page["warning_text"] = ""
 
     let additional_templates = BaseItem(["footer": getRawTemplate("footer_template.html")])
@@ -861,14 +861,14 @@ func getRestartActionForUpdateList(_ update_list: [GenericItem]) -> String {
     )
     if !restart_items.isEmpty {
         // found at least one item containing 'Restart' in its RestartAction
-        return NSLocalizedString("Restart Required", comment: "Restart Required title")
+        return MSCLocalizedString("Restart Required", comment: "Restart Required title")
     }
     let logout_items = update_list.filter(
         { ($0["effective_restart_action"] as? String ?? "").contains("Logout") }
     )
     if !logout_items.isEmpty {
         // found at least one item containing 'Logout' in its RestartAction
-        return NSLocalizedString("Logout Required", comment: "Logout Required title")
+        return MSCLocalizedString("Logout Required", comment: "Logout Required title")
     }
     return ""
 }
@@ -889,12 +889,12 @@ func getWarningText(forAppleUpdates: Bool = false) -> String {
        let forced_install_date = earliestForceInstallDate()
     {
         let date_str = stringFromDate(forced_install_date)
-        let forced_date_text = NSLocalizedString(
+        let forced_date_text = MSCLocalizedString(
             "One or more items must be installed by %@",
             comment: "Forced Install Date summary")
         warning_text = NSString(format: forced_date_text as NSString, date_str) as String
     } else if forAppleUpdates && shouldAggressivelyNotifyAboutAppleUpdates() {
-        warning_text = NSLocalizedString(
+        warning_text = MSCLocalizedString(
             "One or more important Apple updates must be installed",
             comment: "Pending Apple Updates warning"
         )
