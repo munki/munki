@@ -13,11 +13,11 @@ var _msclib_html_dir = "" // TO-DO: eliminate this global var
 func appleUpdateCountMessage(_ count: Int) -> String {
     // Return a localized message describing the count of Apple updates to install
     if count == 0 {
-        return NSLocalizedString("Apple software is up to date", comment: "No Apple updates message") as String
+        return MSCLocalizedString("Apple software is up to date", comment: "No Apple updates message") as String
     } else if count == 1 {
-        return NSLocalizedString("1 available Apple update", comment: "One Apple update message") as String
+        return MSCLocalizedString("1 available Apple update", comment: "One Apple update message") as String
     } else {
-        let formatString = NSLocalizedString("%@ available Apple updates", comment: "Multiple Apple updates message")
+        let formatString = MSCLocalizedString("%@ available Apple updates", comment: "Multiple Apple updates message")
         return NSString(format: (formatString as NSString), String(count)) as String
     }
 }
@@ -26,21 +26,21 @@ func updateCountMessage(_ count: Int, appleUpdateCount: Int = 0) -> String {
     // Return a localized message describing the count of updates to install
     if appleUpdateCount == 0 {
         if count == 0 {
-            return NSLocalizedString("No pending updates", comment: "No Updates message") as String
+            return MSCLocalizedString("No pending updates", comment: "No Updates message") as String
         } else if count == 1 {
-            return NSLocalizedString("1 pending update", comment: "One Update message") as String
+            return MSCLocalizedString("1 pending update", comment: "One Update message") as String
         } else {
-            let formatString = NSLocalizedString("%@ pending updates", comment: "Multiple Updates message")
+            let formatString = MSCLocalizedString("%@ pending updates", comment: "Multiple Updates message")
             return NSString(format: (formatString as NSString), String(count)) as String
         }
     }
     // no available Apple updates to display
     if count == 0 {
-        return NSLocalizedString("No additional pending updates", comment: "No managed updates message") as String
+        return MSCLocalizedString("No additional pending updates", comment: "No managed updates message") as String
     } else if count == 1 {
-        return NSLocalizedString("1 additional pending update", comment: "One managed update message") as String
+        return MSCLocalizedString("1 additional pending update", comment: "One managed update message") as String
     } else {
-        let formatString = NSLocalizedString("%@ additional pending updates", comment: "Multiple managed updates message")
+        let formatString = MSCLocalizedString("%@ additional pending updates", comment: "Multiple managed updates message")
         return NSString(format: (formatString as NSString), String(count)) as String
     }
 }
@@ -48,11 +48,11 @@ func updateCountMessage(_ count: Int, appleUpdateCount: Int = 0) -> String {
 func getInstallAllButtonTextForCount(_ count: Int) -> String {
     // Return localized display text for action button in Updates view
     if count == 0 {
-        return NSLocalizedString("Check Again", comment: "Check Again button title") as String
+        return MSCLocalizedString("Check Again", comment: "Check Again button title") as String
     } else if count == 1 {
-        return NSLocalizedString("Update", comment: "Update button title/action text") as String
+        return MSCLocalizedString("Update", comment: "Update button title/action text") as String
     } else {
-        return NSLocalizedString("Update All", comment: "Update All button title") as String
+        return MSCLocalizedString("Update All", comment: "Update All button title") as String
     }
 }
 
@@ -168,6 +168,7 @@ func get_custom_resources() {
             } catch {
                 msc_debug_log("Error extracting files from \(source_path): \(error)")
             }
+            clearLocalizedStringOverrides()
         }
     }
 }

@@ -100,8 +100,8 @@ class HoursSelector: NSControl {
     private func setupAccessibility() {
         // Configure the main control
         setAccessibilityRole(.group)
-        setAccessibilityLabel(NSLocalizedString("Hours", comment: "Accessibility label for hour selector"))
-        setAccessibilityHelp(NSLocalizedString(
+        setAccessibilityLabel(MSCLocalizedString("Hours", comment: "Accessibility label for hour selector"))
+        setAccessibilityHelp(MSCLocalizedString(
             "Use arrow keys to navigate hours, space to toggle selection",
             comment: "Accessibility help for hour selector"
         ))
@@ -430,7 +430,7 @@ class HoursSelector: NSControl {
     }
 
     override func accessibilityLabel() -> String? {
-        return NSLocalizedString("Hours", comment: "Accessibility label for hour selector")
+        return MSCLocalizedString("Hours", comment: "Accessibility label for hour selector")
     }
 
     override func accessibilityValue() -> Any? {
@@ -518,6 +518,6 @@ class HourCellAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityHelp() -> String? {
-        return NSLocalizedString("Press to toggle hour selection", comment: "Accessibility help for hour cell")
+        return MSCLocalizedString("Press to toggle hour selection", comment: "Accessibility help for hour cell")
     }
 }

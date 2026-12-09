@@ -5,7 +5,7 @@
 "1LL-5u-cZt.title" = "Vollbild";
 
 /* Class = "NSMenuItem"; title = "Managed Software Center"; ObjectID = "1Xt-HY-uBw"; */
-"1Xt-HY-uBw.title" = "Geführte Softwareaktualisierung";
+"1Xt-HY-uBw.title" = "Managed Software Center";
 
 /* Class = "NSMenuItem"; title = "My Items"; ObjectID = "1bG-B4-adC"; */
 "1bG-B4-adC.title" = "Installiert";
@@ -17,13 +17,13 @@
 "4nC-yt-nEz.title" = "Zurück";
 
 /* Class = "NSMenuItem"; title = "Quit Managed Software Center"; ObjectID = "4sb-4s-VLi"; */
-"4sb-4s-VLi.title" = "Softwareaktualisierung beenden";
+"4sb-4s-VLi.title" = "Managed Software Center beenden";
 
 /* Class = "NSMenuItem"; title = "Edit"; ObjectID = "5QF-Oa-p0T"; */
 "5QF-Oa-p0T.title" = "Bearbeiten";
 
 /* Class = "NSMenuItem"; title = "About Managed Software Center"; ObjectID = "5kV-Vb-QxS"; */
-"5kV-Vb-QxS.title" = "Über Geführte Softwareaktualisierung";
+"5kV-Vb-QxS.title" = "Über Managed Software Center";
 
 /* Class = "NSMenuItem"; title = "Redo"; ObjectID = "6dh-zS-Vam"; */
 "6dh-zS-Vam.title" = "Wiederholen";
@@ -41,13 +41,13 @@
 "DPV-5p-iWV.title" = "Text Cell";
 
 /* Class = "NSWindow"; title = "Managed Software Center"; ObjectID = "EeR-uP-dFY"; */
-"EeR-uP-dFY.title" = "Geführte Softwareaktualisierung";
+"EeR-uP-dFY.title" = "Managed Software Center";
 
 /* Class = "NSMenu"; title = "Help"; ObjectID = "F2S-fz-NVQ"; */
 "F2S-fz-NVQ.title" = "Hilfe";
 
 /* Class = "NSMenuItem"; title = "Managed Software Center Help"; ObjectID = "FKE-Sm-Kum"; */
-"FKE-Sm-Kum.title" = "Softwareaktualisierung-Hilfe";
+"FKE-Sm-Kum.title" = "Managed Software Center-Hilfe";
 
 /* Class = "NSMenuItem"; title = "Updates"; ObjectID = "HOZ-SU-4Sm"; */
 "HOZ-SU-4Sm.title" = "Updates";
@@ -77,7 +77,7 @@
 "OWt-II-Pv5.paletteLabel" = "Software";
 
 /* Class = "NSMenuItem"; title = "Hide Managed Software Center"; ObjectID = "Olw-nP-bQN"; */
-"Olw-nP-bQN.title" = "Softwareaktualisierung ausblenden";
+"Olw-nP-bQN.title" = "Managed Software Center ausblenden";
 
 /* Class = "NSMenuItem"; title = "Reload Page"; ObjectID = "RZb-6e-dMo"; */
 "RZb-6e-dMo.title" = "Seite neu laden";
@@ -155,7 +155,7 @@
 "u2Q-hm-cfe.paletteLabel" = "Installiert";
 
 /* Class = "NSMenu"; title = "Managed Software Center"; ObjectID = "uQy-DD-JDr"; */
-"uQy-DD-JDr.title" = "Geführte Softwareaktualisierung";
+"uQy-DD-JDr.title" = "Managed Software Center";
 
 /* Class = "NSMenuItem"; title = "Cut"; ObjectID = "uRl-iY-unG"; */
 "uRl-iY-unG.title" = "Ausschneiden";

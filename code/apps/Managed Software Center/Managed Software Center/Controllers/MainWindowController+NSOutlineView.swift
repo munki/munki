@@ -28,10 +28,6 @@ extension MainWindowController: NSOutlineViewDataSource {
         return MSCTableRowView(frame: NSZeroRect);
     }
     
-    func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) {
-        rowView.selectionHighlightStyle = .sourceList
-    }
-    
     func outlineViewSelectionDidChange(_ notification: Notification) {
         sidebarList.enumerateAvailableRowViews { rowView, row in
             if let cellView = rowView.view(atColumn: 0) as? MSCTableCellView {
@@ -62,7 +58,7 @@ extension MainWindowController: NSOutlineViewDelegate {
             image.isTemplate = true
             view.imgView.image = image
             view.imgView.contentTintColor = isSelected ? .controlAccentColor : .secondaryLabelColor
-        } else if #available(macOS 11.0, *) {
+        } else {
             if let image = NSImage(systemSymbolName: sidebarItem.icon, accessibilityDescription: nil) {
                 image.isTemplate = true
                 view.imgView.image = image
@@ -70,8 +66,6 @@ extension MainWindowController: NSOutlineViewDelegate {
             } else {
                 view.imgView.image = nil
             }
-        } else {
-            view.imgView.image = nil
         }
 
         return view
@@ -99,7 +93,7 @@ extension NSImage {
 
 extension String {
     func localized(withComment comment: String? = nil) -> String {
-        return NSLocalizedString(self, comment: comment ?? "")
+        return MSCLocalizedString(self, comment: comment ?? "")
     }
 }
 

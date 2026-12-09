@@ -142,24 +142,22 @@ class MainWindowController: NSWindowController {
     /// Then attempts to read the config from custom client resources
     /// Falls back to the default.
     func getCustomSidebarConfig() -> [[String: Any]] {
-        if #available(macOS 11.0, *) {
-            // enable custom sidebar items if 11.0 or later
-            // because SF Symbols only supported on 11.0 or later
-            //
-            // try preferences (includes managed prefs)
-            if let sidebarConfig = munkiPref("CustomSidebarItems") as? [[String: Any]] {
-                return sidebarConfig
-            }
-            // try custom client resources
-            let customSidebarConfigPath = NSString.path(withComponents: [html_dir(), "custom/sidebar.plist"])
-            if FileManager.default.fileExists(atPath: customSidebarConfigPath) {
-                if let plist = try? readPlist(customSidebarConfigPath) as? [String: Any] {
-                    if let sidebarConfig = plist["CustomSidebarItems"] as? [[String: Any]] {
-                        return sidebarConfig
-                    }
-                } else {
-                    // TODO: log error reading plist
+        // SF Symbols only supported on 11.0 or later
+        // but now deployment target is macOS 12.0
+        //
+        // try preferences (includes managed prefs)
+        if let sidebarConfig = munkiPref("CustomSidebarItems") as? [[String: Any]] {
+            return sidebarConfig
+        }
+        // try custom client resources
+        let customSidebarConfigPath = NSString.path(withComponents: [html_dir(), "custom/sidebar.plist"])
+        if FileManager.default.fileExists(atPath: customSidebarConfigPath) {
+            if let plist = try? readPlist(customSidebarConfigPath) as? [String: Any] {
+                if let sidebarConfig = plist["CustomSidebarItems"] as? [[String: Any]] {
+                    return sidebarConfig
                 }
+            } else {
+                // TODO: log error reading plist
             }
         }
         // default (standard) sidebar
@@ -562,12 +560,12 @@ class MainWindowController: NSWindowController {
         }
         let lastCheckResult = munkiPref("LastCheckResult") as? Int ?? 0
         if sessionResult != 0 || lastCheckResult < 0 {
-            var alertMessageText = NSLocalizedString(
+            var alertMessageText = MSCLocalizedString(
                 "Update check failed", comment: "Update Check Failed title")
             var detailText = ""
             if tasktype == "installwithnologout" {
                 msc_log("MSC", "cant_update", msg: "Install session failed")
-                alertMessageText = NSLocalizedString(
+                alertMessageText = MSCLocalizedString(
                     "Install session failed", comment: "Install Session Failed title")
                 // Clear the blocking apps controller since install failed
                 if alert_controller.blockingAppsController != nil {
@@ -577,7 +575,7 @@ class MainWindowController: NSWindowController {
             if sessionResult == -1 {
                 // connection was dropped unexpectedly
                 msc_log("MSC", "cant_update", msg: "unexpected process end")
-                detailText = NSLocalizedString(
+                detailText = MSCLocalizedString(
                     ("There is a configuration problem with the managed " +
                      "software installer. The process ended unexpectedly. " +
                      "Contact your systems administrator."),
@@ -585,7 +583,7 @@ class MainWindowController: NSWindowController {
             } else if sessionResult == -2 {
                 // session never started
                 msc_log("MSC", "cant_update", msg: "process did not start")
-                detailText = NSLocalizedString(
+                detailText = MSCLocalizedString(
                     ("There is a configuration problem with the managed " +
                      "software installer. Could not start the process. " +
                      "Contact your systems administrator."),
@@ -593,7 +591,7 @@ class MainWindowController: NSWindowController {
             } else if lastCheckResult == -1 {
                 // server not reachable
                 msc_log("MSC", "cant_update", msg: "cannot contact server")
-                detailText = NSLocalizedString(
+                detailText = MSCLocalizedString(
                     ("Managed Software Center cannot contact the update " +
                      "server at this time.\n" +
                      "Try again later. If this situation continues, " +
@@ -602,7 +600,7 @@ class MainWindowController: NSWindowController {
             } else if lastCheckResult == -2 {
                 // preflight failed
                 msc_log("MSC", "cant_update", msg: "failed preflight")
-                detailText = NSLocalizedString(
+                detailText = MSCLocalizedString(
                     ("Managed Software Center cannot check for updates now.\n" +
                      "Try again later. If this situation continues, " +
                      "contact your systems administrator."),
@@ -622,7 +620,7 @@ class MainWindowController: NSWindowController {
             let alert = NSAlert()
             alert.messageText = alertMessageText
             alert.informativeText = detailText
-            alert.addButton(withTitle: NSLocalizedString("OK", comment:"OK button title"))
+            alert.addButton(withTitle: MSCLocalizedString("OK", comment:"OK button title"))
             alert.beginSheetModal(for: self.window!, completionHandler: { (modalResponse) -> Void in
                 self.resetAndReload()
             })
@@ -742,61 +740,23 @@ class MainWindowController: NSWindowController {
             // init our webview
             let replacementWebView = MSCWebView(frame: webViewPlaceholder.frame, configuration: webConfiguration)
             replacementWebView.autoresizingMask = webViewPlaceholder.autoresizingMask
-            //replacementWebView.translatesAutoresizingMaskIntoConstraints = false  // we'll add them later, by hand
+
             replacementWebView.allowsBackForwardNavigationGestures = false
-            if #available(OSX 10.12, *) {
-                replacementWebView.setValue(false, forKey: "drawsBackground")
-            }
+            replacementWebView.setValue(false, forKey: "drawsBackground")
             replacementWebView.translatesAutoresizingMaskIntoConstraints = false
-            /*
-            // TODO: remove this when Xcode 26 ships and we require it to build
-            // we use this stupid condition because PermissionKit was introduced in the macOS 26 SDK
-            // and there's no other straightforward way to do conditional compilation based on SDK
-            // availability
-            #if canImport(PermissionKit)
-            if #available(macOS 26.0, *) {
-                // replace the placeholder in the window view with
-                // a background extension view containing the webview
-                let backgroundExtensionView = NSBackgroundExtensionView()
-                backgroundExtensionView.frame = superview.frame
-                backgroundExtensionView.automaticallyPlacesContentView = false
-                backgroundExtensionView.contentView = replacementWebView
-                backgroundExtensionView.translatesAutoresizingMaskIntoConstraints = false
-                superview.replaceSubview(webViewPlaceholder, with: backgroundExtensionView)
-                NSLayoutConstraint.activate([
-                    backgroundExtensionView.leadingAnchor.constraint(equalTo: superview.leadingAnchor),
-                    backgroundExtensionView.trailingAnchor.constraint(equalTo: superview.trailingAnchor),
-                    backgroundExtensionView.topAnchor.constraint(equalTo: superview.topAnchor),
-                    backgroundExtensionView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
-                ])
-            } else {
-                // replace the placeholder in the window view with the real webview
-                superview.replaceSubview(webViewPlaceholder, with: replacementWebView)
-            }
-            #else
-            */
+
             // replace the placeholder in the window view with the real webview
             superview.replaceSubview(webViewPlaceholder, with: replacementWebView)
-            //#endif
+
             webView = replacementWebView
-            if #available(macOS 11.0, *) {
-                let safeGuide = superview.safeAreaLayoutGuide
-                NSLayoutConstraint.activate([
-                    webView.leadingAnchor.constraint(equalTo: safeGuide.leadingAnchor),
-                    webView.trailingAnchor.constraint(equalTo: safeGuide.trailingAnchor),
-                    webView.topAnchor.constraint(equalTo: superview.topAnchor),
-                    webView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
-                ])
-            } else {
-                // Fallback on earlier versions
-                NSLayoutConstraint.activate([
-                    webView.leadingAnchor.constraint(equalTo: superview.leadingAnchor),
-                    webView.trailingAnchor.constraint(equalTo: superview.trailingAnchor),
-                    webView.topAnchor.constraint(equalTo: superview.topAnchor),
-                    webView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
-                ])
-            }
-            
+            let safeGuide = superview.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                webView.leadingAnchor.constraint(equalTo: safeGuide.leadingAnchor),
+                webView.trailingAnchor.constraint(equalTo: safeGuide.trailingAnchor),
+                webView.topAnchor.constraint(equalTo: superview.topAnchor),
+                webView.bottomAnchor.constraint(equalTo: superview.bottomAnchor)
+            ])
+
             webView.navigationDelegate = self
         }
     }
@@ -938,7 +898,7 @@ class MainWindowController: NSWindowController {
         _update_in_progress = true
         displayUpdateCount()
         if let status_controller = (NSApp.delegate as? AppDelegate)?.statusController {
-            status_controller._status_message = NSLocalizedString(
+            status_controller._status_message = MSCLocalizedString(
                 "Updating...", comment: "Updating message")
         }
         do {
@@ -1075,7 +1035,7 @@ class MainWindowController: NSWindowController {
         } else {
             msc_debug_log("updateCheck not needed")
             _alertedUserToOutstandingUpdates = false
-            _status_title = NSLocalizedString(
+            _status_title = MSCLocalizedString(
                 "Update in progress.",
                 comment: "Update In Progress primary text") + ".."
             kickOffInstallSession()
@@ -1334,31 +1294,23 @@ class MainWindowController: NSWindowController {
     }
     
     func clearCache() {
-        if #available(OSX 10.10, *) {
-            let os_vers = OperatingSystemVersion(majorVersion: 10, minorVersion: 11, patchVersion: 0)
-            if ProcessInfo().isOperatingSystemAtLeast(os_vers) {
-                let cacheDataTypes = Set([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
-                let dateFrom = Date.init(timeIntervalSince1970: 0)
-                WKWebsiteDataStore.default().removeData(ofTypes: cacheDataTypes, modifiedSince: dateFrom, completionHandler: {})
-                return
-            }
-        }
-        // Fallback on earlier versions
-        URLCache.shared.removeAllCachedResponses()
+        let cacheDataTypes = Set([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
+        let dateFrom = Date.init(timeIntervalSince1970: 0)
+        WKWebsiteDataStore.default().removeData(ofTypes: cacheDataTypes, modifiedSince: dateFrom, completionHandler: {})
     }
     
     func displayPreInstallUninstallAlert(_ alert: PlistDict, action: @escaping (String)->Void, item: String) {
         // Display an alert sheet before processing item install/upgrade
         // or uninstall
-        let defaultAlertTitle = NSLocalizedString(
+        let defaultAlertTitle = MSCLocalizedString(
             "Attention", comment:"Pre Install Uninstall Upgrade Alert Title")
-        let defaultAlertDetail = NSLocalizedString(
+        let defaultAlertDetail = MSCLocalizedString(
             "Some conditions apply to this software. " +
             "Please contact your administrator for more details",
             comment: "Pre Install Uninstall Upgrade Alert Detail")
-        let defaultOKLabel = NSLocalizedString(
+        let defaultOKLabel = MSCLocalizedString(
             "OK", comment: "OK button title")
-        let defaultCancelLabel = NSLocalizedString(
+        let defaultCancelLabel = MSCLocalizedString(
             "Cancel", comment: "Cancel button title/short action text")
         
         let alertTitle = alert["alert_title"] as? String ?? defaultAlertTitle
@@ -1430,17 +1382,17 @@ class MainWindowController: NSWindowController {
         } else {
             let errMsg = "Could not update \(WRITEABLE_SELF_SERVICE_MANIFEST_PATH)"
             msc_debug_log(errMsg)
-            let alertTitle = NSLocalizedString(
+            let alertTitle = MSCLocalizedString(
                 "System configuration problem",
                 comment: "System configuration problem alert title")
-            let alertDetail = NSLocalizedString(
+            let alertDetail = MSCLocalizedString(
                 "A systems configuration issue is preventing Managed Software " +
                 "Center from operating correctly. The reported issue is: ",
                 comment: "System configuration problem alert detail") + "\n" + errMsg
             let alert = NSAlert()
             alert.messageText = alertTitle
             alert.informativeText = alertDetail
-            alert.addButton(withTitle: NSLocalizedString("OK", comment: "OK button title"))
+            alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
             alert.runModal()
             return false
         }
@@ -1583,9 +1535,9 @@ class MainWindowController: NSWindowController {
     func changeSelectedCategory(_ category: String) {
         // this method is called from JavaScript when the user
         // changes the category selected in the sidebar popup
-        let all_categories_label = NSLocalizedString(
+        let all_categories_label = MSCLocalizedString(
             "All Categories", comment: "AllCategoriesLabel")
-        let featured_label = NSLocalizedString("Featured", comment: "FeaturedLabel")
+        let featured_label = MSCLocalizedString("Featured", comment: "FeaturedLabel")
         if [all_categories_label, featured_label].contains(category) {
             load_page("category-all.html")
         } else {
@@ -1600,14 +1552,14 @@ class MainWindowController: NSWindowController {
                 NSWorkspace.shared.open(finalURL)
             }
         } else {
-            let alertTitle = NSLocalizedString("Help", comment: "No help alert title")
-            let alertDetail = NSLocalizedString(
+            let alertTitle = MSCLocalizedString("Help", comment: "No help alert title")
+            let alertDetail = MSCLocalizedString(
                 "Help isn't available for Managed Software Center.",
                 comment: "No help alert detail")
             let alert = NSAlert()
             alert.messageText = alertTitle
             alert.informativeText = alertDetail
-            alert.addButton(withTitle: NSLocalizedString("OK", comment: "OK button title"))
+            alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
             alert.runModal()
         }
     }

@@ -18,21 +18,13 @@ extension MainWindowController: NSToolbarDelegate {
     // MARK: NSToolbarDelegate functions
     
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        if #available(macOS 11.0, *) {
-            return [
-                .flexibleSpace,
-                .progressIndicatorItem,
-                .sidebarTrackingSeparator,
-                .navigationGoBackItem,
-                .flexibleSpace,
-            ]
-        } else {
-            // Fallback on earlier versions
-            return [
-                .progressIndicatorItem,
-                .navigationGoBackItem
-            ]
-        }
+        return [
+            .flexibleSpace,
+            .progressIndicatorItem,
+            .sidebarTrackingSeparator,
+            .navigationGoBackItem,
+            .flexibleSpace,
+        ]
     }
     
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -151,11 +143,7 @@ extension MainWindowController: NSToolbarDelegate {
                 }
             }
             if !itemFound {
-                if #available(macOS 11.0, *) {
-                    toolbar.insertItem(withItemIdentifier: .navigationGoBackItem, at: 3)
-                } else {
-                    toolbar.insertItem(withItemIdentifier: .navigationGoBackItem, at: 1)
-                }
+                toolbar.insertItem(withItemIdentifier: .navigationGoBackItem, at: 3)
             }
         }
     }

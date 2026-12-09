@@ -54,12 +54,7 @@ class BlurViewController: NSViewController {
 
         let blurView = NSVisualEffectView(frame: view.bounds)
         blurView.blendingMode = .behindWindow
-        if #available(macOS 10.14, *) {
-            blurView.material = .fullScreenUI
-        } else {
-            // Fallback on earlier versions
-            blurView.material = .sidebar
-        }
+        blurView.material = .fullScreenUI
         blurView.state = .active
         view.window?.contentView?.addSubview(blurView)
     }
