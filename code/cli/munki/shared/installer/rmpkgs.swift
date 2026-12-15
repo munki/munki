@@ -504,7 +504,7 @@ func removeFilesystemItems(pathsToRemove: [String], forceDeleteBundles: Bool) {
             continue
         }
         if filetype == .typeRegular || filetype == .typeSymbolicLink {
-            display.detail("Removing: \(pathToRemove)")
+            display.debug("Removing: \(pathToRemove)")
             removeItemOrRecordError(pathToRemove)
             continue
         }
