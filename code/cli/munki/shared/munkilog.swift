@@ -57,7 +57,7 @@ final class LogWriter {
     private var cachedLogDir: String?
     private var cachedLogToSyslog: Bool?
 
-    // ISO8601DateFormatter is expensive to create but thread-safe to use
+    /// ISO8601DateFormatter is expensive to create but thread-safe to use
     private let dateFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = TimeZone.current
@@ -135,14 +135,18 @@ final class LogWriter {
     // MARK: internals (caller must hold the lock)
 
     private func logDir() -> String {
-        if let dir = cachedLogDir { return dir }
+        if let dir = cachedLogDir {
+            return dir
+        }
         let dir = mainLogDir()
         cachedLogDir = dir
         return dir
     }
 
     private func logToSyslog() -> Bool {
-        if let value = cachedLogToSyslog { return value }
+        if let value = cachedLogToSyslog {
+            return value
+        }
         let value = boolPref("LogToSyslog") ?? false
         cachedLogToSyslog = value
         return value
@@ -168,7 +172,9 @@ final class LogWriter {
             )
             fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
         }
-        if fd < 0 { return nil }
+        if fd < 0 {
+            return nil
+        }
         var st = stat()
         guard fstat(fd, &st) == 0 else {
             Darwin.close(fd)
@@ -185,7 +191,9 @@ final class LogWriter {
             while offset < buffer.count {
                 let written = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
                 if written < 0 {
-                    if errno == EINTR { continue }
+                    if errno == EINTR {
+                        continue
+                    }
                     break
                 }
                 offset += written
