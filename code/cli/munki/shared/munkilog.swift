@@ -41,50 +41,167 @@ func logNamed(_ name: String) -> String {
     return (mainLogDir() as NSString).appendingPathComponent(name)
 }
 
+/// Serializes and caches everything munkiLog needs: the date formatter, open file
+/// descriptors, and unified-logging Loggers.
+final class LogWriter {
+    static let shared = LogWriter()
+
+    private struct OpenLog {
+        let fd: Int32
+        let inode: ino_t
+    }
+
+    private let lock = NSLock()
+    private var openLogs = [String: OpenLog]()
+    private var loggers = [String: Logger]()
+    private var cachedLogDir: String?
+    private var cachedLogToSyslog: Bool?
+
+    // ISO8601DateFormatter is expensive to create but thread-safe to use
+    private let dateFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone.current
+        formatter.formatOptions = [.withInternetDateTime, .withSpaceBetweenDateAndTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private let noSyslogSubsystems: Set<String> = [
+        "com.googlecode.munki.errors",
+        "com.googlecode.munki.warnings",
+    ]
+
+    private init() {}
+
+    deinit {
+        closeAll()
+    }
+
+    // MARK: public API
+
+    func log(_ message: String, logFile: String, logLevel: OSLogType) {
+        let logName = logFile.isEmpty ? MAIN_LOG_NAME : logFile
+        var subsystem = "com.googlecode.munki.managedsoftwareupdate"
+        if logName != MAIN_LOG_NAME {
+            subsystem = "com.googlecode.munki.\((logName as NSString).deletingPathExtension)"
+        }
+        let line = Data("\(dateFormatter.string(from: Date())) \(message)\n".utf8)
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        let logPath = (logDir() as NSString).appendingPathComponent(logName)
+        append(line, toPath: logPath)
+
+        // log to Apple unified logging
+        // (skip when doing duplicate logging to errors.log or warnings.log)
+        if logToSyslog(), !noSyslogSubsystems.contains(subsystem) {
+            let logger: Logger
+            if let cached = loggers[subsystem] {
+                logger = cached
+            } else {
+                logger = Logger(subsystem: subsystem, category: "")
+                loggers[subsystem] = logger
+            }
+            logger.log(level: logLevel, "\(message, privacy: .public)")
+        }
+    }
+
+    /// Must be called before rotating or removing a log so we don't keep writing to the old file
+    func close(path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let entry = openLogs.removeValue(forKey: path) {
+            Darwin.close(entry.fd)
+        }
+    }
+
+    func closeAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        for entry in openLogs.values {
+            Darwin.close(entry.fd)
+        }
+        openLogs.removeAll()
+    }
+
+    /// Forget cached preference values (call if LogFile or LogToSyslog might have changed)
+    func resetCachedPrefs() {
+        lock.lock()
+        defer { lock.unlock() }
+        cachedLogDir = nil
+        cachedLogToSyslog = nil
+    }
+
+    // MARK: internals (caller must hold the lock)
+
+    private func logDir() -> String {
+        if let dir = cachedLogDir { return dir }
+        let dir = mainLogDir()
+        cachedLogDir = dir
+        return dir
+    }
+
+    private func logToSyslog() -> Bool {
+        if let value = cachedLogToSyslog { return value }
+        let value = boolPref("LogToSyslog") ?? false
+        cachedLogToSyslog = value
+        return value
+    }
+
+    /// Returns a descriptor for the log, reopening if another process rotated the file
+    private func descriptor(forPath path: String) -> Int32? {
+        if let entry = openLogs[path] {
+            var st = stat()
+            if stat(path, &st) == 0, st.st_ino == entry.inode {
+                return entry.fd
+            }
+            // file was rotated or removed out from under us
+            Darwin.close(entry.fd)
+            openLogs[path] = nil
+        }
+        var fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        if fd < 0, errno == ENOENT {
+            // log directory is missing
+            try? FileManager.default.createDirectory(
+                atPath: (path as NSString).deletingLastPathComponent,
+                withIntermediateDirectories: true
+            )
+            fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        }
+        if fd < 0 { return nil }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        openLogs[path] = OpenLog(fd: fd, inode: st.st_ino)
+        return fd
+    }
+
+    private func append(_ data: Data, toPath path: String) {
+        guard let fd = descriptor(forPath: path) else { return }
+        data.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let written = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                offset += written
+            }
+        }
+    }
+}
+
 /// General logging function
 func munkiLog(_ message: String, logFile: String = "", logLevel: OSLogType = .default) {
-    // RFC 3339 date format like `2024-07-01T17:30:32-08:00`
-    let dateformatter = ISO8601DateFormatter()
-    dateformatter.timeZone = TimeZone.current
-    dateformatter.formatOptions = [.withInternetDateTime, .withSpaceBetweenDateAndTime, .withFractionalSeconds]
-    let timestamp = dateformatter.string(from: Date())
-    let logString = "\(timestamp) \(message)\n"
-    var logPath = ""
-    var subsystem = "com.googlecode.munki.managedsoftwareupdate"
-    if logFile.isEmpty {
-        logPath = logNamed(MAIN_LOG_NAME)
-    } else {
-        logPath = logNamed(logFile)
-        if logFile != MAIN_LOG_NAME {
-            subsystem = "com.googlecode.munki.\((logFile as NSString).deletingPathExtension)"
-        }
-    }
-    if let logData = logString.data(using: String.Encoding.utf8) {
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: logPath) {
-            if !pathIsDirectory(dirName(logPath), followSymlinks: true) {
-                try? fm.createDirectory(atPath: dirName(logPath), withIntermediateDirectories: true)
-            }
-            fm.createFile(atPath: logPath, contents: nil)
-        }
-        if let fh = FileHandle(forUpdatingAtPath: logPath) {
-            let _ = fh.seekToEndOfFile()
-            fh.write(logData)
-        }
-    }
-    // log to Apple unified logging
-    // (skip unified logging when doing duplicate logging to errors.log or warnings.log)
-    if #available(macOS 11.0, *),
-       boolPref("LogToSyslog") ?? false,
-       !["com.googlecode.munki.errors", "com.googlecode.munki.warnings"].contains(subsystem)
-    {
-        let logger = Logger(subsystem: subsystem, category: "")
-        logger.log(level: logLevel, "\(message, privacy: .public)")
-    }
+    LogWriter.shared.log(message, logFile: logFile, logLevel: logLevel)
 }
 
 /// Rotate a log
 func rotateLog(_ logFilePath: String) {
+    LogWriter.shared.close(path: logFilePath)
     let filemanager = FileManager.default
     if !filemanager.fileExists(atPath: logFilePath) {
         // nothing to do
@@ -123,13 +240,7 @@ func rotateLog(_ logname: String, ifLargerThan maxSize: Int = 0) {
 /// Rotate our main log if it's too large
 func munkiLogRotateMainLog() {
     let MAX_LOGFILE_SIZE = 1_000_000
-    let mainLog = logNamed(MAIN_LOG_NAME)
-    if let attributes = try? FileManager.default.attributesOfItem(atPath: mainLog) {
-        let filesize = (attributes as NSDictionary).fileSize()
-        if filesize > MAX_LOGFILE_SIZE {
-            rotateLog(mainLog)
-        }
-    }
+    rotateLog(MAIN_LOG_NAME, ifLargerThan: MAX_LOGFILE_SIZE)
 }
 
 /// A nicer abstraction for the various Munki logging functions.
@@ -147,7 +258,7 @@ class MunkiLogger {
     }
 
     func rotate(ifLargerThan maxSize: Int = 0) {
-        rotateLog(logNamed(logname), ifLargerThan: maxSize)
+        rotateLog(logname, ifLargerThan: maxSize)
     }
 
     func emergency(_ message: String) {
