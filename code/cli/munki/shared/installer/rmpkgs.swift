@@ -19,7 +19,7 @@
 
 import Foundation
 
-private let display = DisplayAndLog.main
+private let display = DisplayAndLog(logname: "removepackages.log")
 
 /*
  #################################################################
@@ -573,6 +573,11 @@ func removePackages(
         display.error("You must specify at least one package to remove!")
         return -2
     }
+
+    let MAX_LOGFILE_SIZE = 1_000_000
+    // rotate our removepackages log if it's getting too big
+    display.rotate(ifLargerThan: MAX_LOGFILE_SIZE)
+
     do {
         try await initReceiptDB(forcerebuild: rebuildPkgDB)
     } catch _ as UserCancelled {
@@ -585,7 +590,7 @@ func removePackages(
     do {
         pkgKeys = try getPkgKeysFromPkgDB(pkgids: pkgids)
         if pkgKeys.isEmpty {
-            throw MunkiError("No matching pkgs found in database")
+            throw MunkiError("No matching pkgs found in database for \(pkgids)")
         }
     } catch {
         display.error("Error retrieving pkg keys: \(error)")
