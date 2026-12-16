@@ -1185,6 +1185,7 @@ sudo chown -hR root:admin "$APPROOT/Applications"
 sudo chown root:admin "$LAUNCHDROOT/Library"
 sudo chown -hR root:wheel "$LAUNCHDROOT/Library/LaunchDaemons"
 sudo chown -hR root:wheel "$LAUNCHDROOT/Library/LaunchAgents"
+sudo chown -hR root:wheel "$LAUNCHDROOT/usr"
 
 sudo chown root:admin "$APPUSAGEROOT/Library"
 sudo chown -hR root:wheel "$APPUSAGEROOT/Library/LaunchDaemons"
