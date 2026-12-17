@@ -167,3 +167,36 @@ func suRecommendedUpdateIDs() -> [String] {
     }
     return ids
 }
+
+/// Parses a timezone-less local time string like "2026-12-13T04:00:00"
+/// as a date and time in the current timezone.
+func date(fromLocalString string: String) -> Date? {
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.timeZone = .current
+    parser.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+    return parser.date(from: string)
+}
+
+/// Returns a dictionary describing when OS updates will be enforced by DDM.
+/// Dictionary keys are macOS versions; values are DDM enforcement dates
+/// Reads from /var/db/softwareupdate/SoftwareUpdateDDMStatePersistence.plist
+func getDDMenforcementDates() -> [String: Date] {
+    let ddmStatePath = "/var/db/softwareupdate/SoftwareUpdateDDMStatePersistence.plist"
+    var enforcementDates = [String: Date]()
+    if let plist = try? readPlist(ddmStatePath) as? PlistDict,
+       let policyFields = plist["SUCorePersistedStatePolicyFields"] as? PlistDict,
+       let declarations = policyFields["Declarations"] as? PlistDict
+    {
+        for declarationValue in declarations.values {
+            if let value = declarationValue as? PlistDict,
+               let osVersion = value["TargetOSVersion"] as? String,
+               let targetDateString = value["TargetLocalDateTime"] as? String,
+               let targetDate = date(fromLocalString: targetDateString)
+            {
+                enforcementDates[osVersion] = targetDate
+            }
+        }
+    }
+    return enforcementDates
+}
