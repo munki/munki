@@ -1133,28 +1133,48 @@ class UpdateItem: GenericItem {
                     start_text += "<span class=\"warning\">\(filtered_html(warning_text))</span><br/><br/>"
                 }
             } else {
-                let days_available = my["days_available"] as? Int ?? 0
+                // is it an Apple update?
                 if let apple_update = my["apple_update"] as? Bool,
                    apple_update,
                    let productKey = my["productKey"] as? String,
-                   productKey.hasPrefix("MSU_UPDATE_"),
-                   macOSOutOfDateDays() > max(days_available, 2)
+                   productKey.hasPrefix("MSU_UPDATE_")
                 {
-                    let format_str = MSCLocalizedString(
-                        "macOS has been out-of-date for %@ days.",
-                        comment: "macOS out-of-date days message")
-                    let formatted_str = NSString(
-                        format: format_str as NSString,
-                        String(macOSOutOfDateDays()) as NSString
-                    )
-                    start_text += "<span class=\"warning\">\(formatted_str)</span><br><br>"
-                } else if days_available > 2 {
-                    let format_str = MSCLocalizedString(
-                        "This update has been pending for %@ days.",
-                        comment: "Pending days message")
-                    let formatted_str = NSString(format: format_str as NSString,
-                                                 String(days_available) as NSString)
-                    start_text += "<span class=\"warning\">\(formatted_str)</span><br><br>"
+                    // is there a DDM enforcement date for this update?
+                    let DDMenforcementDates = getDDMenforcementDates()
+                    if !DDMenforcementDates.isEmpty,
+                       let version = my["version_to_install"] as? String,
+                       let enforcementDate = DDMenforcementDates[version],
+                       enforcementDate > Date()
+                    {
+                        let date_str = stringFromDate(enforcementDate)
+                        let forced_date_text = MSCLocalizedString(
+                            "This item must be installed by %@",
+                            comment: "Forced Date warning")
+                        let formatted_str = NSString(format: forced_date_text as NSString,
+                                                     date_str as NSString)
+                        start_text += "<span class=\"warning\">\(formatted_str)</span><br><br>"
+                    } else {
+                        // fall back to out-of-date or days available messaging
+                        let days_available = my["days_available"] as? Int ?? 0
+                        if macOSOutOfDateDays() > max(days_available, 2)
+                        {
+                            let format_str = MSCLocalizedString(
+                                "macOS has been out-of-date for %@ days.",
+                                comment: "macOS out-of-date days message")
+                            let formatted_str = NSString(
+                                format: format_str as NSString,
+                                String(macOSOutOfDateDays()) as NSString
+                            )
+                            start_text += "<span class=\"warning\">\(formatted_str)</span><br><br>"
+                        } else if days_available > 2 {
+                            let format_str = MSCLocalizedString(
+                                "This update has been pending for %@ days.",
+                                comment: "Pending days message")
+                            let formatted_str = NSString(format: format_str as NSString,
+                                                         String(days_available) as NSString)
+                            start_text += "<span class=\"warning\">\(formatted_str)</span><br><br>"
+                        }
+                    }
                 }
             }
             if !((my["dependent_items"] as? [String] ?? []).isEmpty) {
