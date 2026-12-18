@@ -164,7 +164,8 @@ class NotificationHandler: NSObject {
                 logger.error("\(failure, privacy: .public)")
                 lastLoggedError = failure
             }
-        } else {
+        } else if !lastLoggedError.isEmpty {
+            logger.notice("Communication with appusaged restored")
             lastLoggedError = ""
         }
     }
@@ -212,6 +213,7 @@ class NotificationHandler: NSObject {
 }
 
 func main() {
+    logger.notice("app_usage_monitor started (pid \(ProcessInfo.processInfo.processIdentifier))")
     // Initialize our handler object and let NSWorkspace's notification center
     // know we are interested in notifications
     let handler = NotificationHandler()
