@@ -60,7 +60,7 @@ class AppUsageHandler {
                 server.logError("Install/removal request contains non-string values")
                 throw AppUsageHandlerError("Malformed install/removal request")
             }
-            ApplicationUsageRecorder().log_install_request(installRequest)
+            ApplicationUsageRecorder().logInstallRequest(installRequest)
         } else {
             // record app usage event
             server.log("App usage event from uid \(uid)")
@@ -69,7 +69,7 @@ class AppUsageHandler {
                 server.logError("Missing or malformed 'app_dict' in usage event")
                 throw AppUsageHandlerError("Missing or malformed 'app_dict'")
             }
-            ApplicationUsageRecorder().log_application_usage(event: event, appData: appData)
+            ApplicationUsageRecorder().logApplicationUsage(event: event, appData: appData)
         }
     }
 }
@@ -169,7 +169,7 @@ class AppUsageServerRequestHandler {
         do {
             let bytesWritten = try clientSocket.write(data: data)
             server.debugLog("\(bytesWritten) bytes written")
-        } catch let e as UNIXDomainSocketError {
+        } catch let e {
             server.logError("Error sending data")
             throw e
         }
@@ -278,4 +278,4 @@ func main() async -> Int32 {
 }
 
 // run it!
-exit(main())
+await exit(main())

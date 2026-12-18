@@ -31,7 +31,7 @@ func appUsageDBPath() -> String {
 class ApplicationUsageRecorder {
     var logger = MunkiLogger(logname: APPUSAGED_LOGFILENAME)
 
-    func _connect(_ databasePath: String = "") throws -> SQL3Connection {
+    private func connect(_ databasePath: String = "") throws -> SQL3Connection {
         var db = ""
         if !databasePath.isEmpty {
             db = databasePath
@@ -41,12 +41,12 @@ class ApplicationUsageRecorder {
         return try SQL3Connection(db)
     }
 
-    func _close(_ conn: SQL3Connection) {
+    private func close(_ conn: SQL3Connection) {
         try? conn.close()
     }
 
     /// Detect whether a table exists by trying to perform a query against it
-    func _detect_table(_ conn: SQL3Connection, detectQuery: String) throws -> Bool {
+    private func detectTable(_ conn: SQL3Connection, detectQuery: String) throws -> Bool {
         do {
             let _ = try SQL3Statement(connection: conn, SQLString: detectQuery)
             // don't even have to run the query: if the table doesn't exist, the
@@ -61,19 +61,19 @@ class ApplicationUsageRecorder {
     }
 
     /// Detect whether the application usage table exists
-    func _detect_application_usage_table(_ conn: SQL3Connection) throws -> Bool {
+    private func detectApplicationUsageTable(_ conn: SQL3Connection) throws -> Bool {
         let APPLICATION_USAGE_TABLE_DETECT = "SELECT * FROM application_usage LIMIT 1"
-        return try _detect_table(conn, detectQuery: APPLICATION_USAGE_TABLE_DETECT)
+        return try detectTable(conn, detectQuery: APPLICATION_USAGE_TABLE_DETECT)
     }
 
     /// Detect whether the install request table exists
-    func _detect_install_request_table(_ conn: SQL3Connection) throws -> Bool {
+    private func detectInstallRequestTable(_ conn: SQL3Connection) throws -> Bool {
         let INSTALL_REQUEST_TABLE_DETECT = "SELECT * FROM install_requests LIMIT 1"
-        return try _detect_table(conn, detectQuery: INSTALL_REQUEST_TABLE_DETECT)
+        return try detectTable(conn, detectQuery: INSTALL_REQUEST_TABLE_DETECT)
     }
 
     /// Create application usage table when it does not exist
-    func _create_application_usage_table(_ conn: SQL3Connection) throws {
+    private func createApplicationUsageTable(_ conn: SQL3Connection) throws {
         try conn.execute("""
             CREATE TABLE application_usage (
                 event TEXT,
@@ -88,7 +88,7 @@ class ApplicationUsageRecorder {
     }
 
     /// Create install request table when it does not exist
-    func _create_install_request_table(_ conn: SQL3Connection) throws {
+    private func createInstallRequestTable(_ conn: SQL3Connection) throws {
         try conn.execute("""
             CREATE TABLE install_requests (
                 event TEXT,
@@ -104,7 +104,7 @@ class ApplicationUsageRecorder {
     /// Insert usage data into application usage table.
     /// Uses an "upsert" statement so one action either creates a new record
     /// or updates an existing record
-    func _insert_application_usage(_ conn: SQL3Connection, event: String, appData: [String: String]) throws {
+    private func insertApplicationUsage(_ conn: SQL3Connection, event: String, appData: [String: String]) throws {
         let now = Int(Date().timeIntervalSince1970)
         let bundleID = appData["bundle_id"] ?? "UNKNOWN_APP"
         let appVersion = appData["version"] ?? "0"
@@ -137,7 +137,7 @@ class ApplicationUsageRecorder {
     /// Insert install request into install request table.
     /// Uses an "upsert" statement so one action either creates a new record
     /// or updates an existing record
-    func _insert_install_request(_ conn: SQL3Connection, request: [String: String]) throws {
+    private func insertInstallRequest(_ conn: SQL3Connection, request: [String: String]) throws {
         let now = Int(Date().timeIntervalSince1970)
         let event = request["event"] ?? "UNKNOWN_EVENT"
         let name = request["name"] ?? "UNKNOWN_ITEM"
@@ -165,16 +165,16 @@ class ApplicationUsageRecorder {
         }
     }
 
-    func _recover_database() {
+    private func recoverDatabase() {
         // TODO: implement this
     }
 
-    func verify_database() {
+    private func verifyDatabase() {
         // TODO: implement this
     }
 
     /// log application usage and add to database
-    func log_application_usage(event: String, appData: [String: String]) {
+    func logApplicationUsage(event: String, appData: [String: String]) {
         guard let bundleId = appData["bundle_id"] else {
             logger.warning("Application object had no bundle_id")
             return
@@ -184,19 +184,19 @@ class ApplicationUsageRecorder {
         logger.debug("\(event): bundle_id: \(bundleId) version: \(version) path:\(path)")
 
         do {
-            let conn = try _connect()
-            defer { _close(conn) }
-            if try !_detect_application_usage_table(conn) {
-                try _create_application_usage_table(conn)
+            let conn = try connect()
+            defer { close(conn) }
+            if try !detectApplicationUsageTable(conn) {
+                try createApplicationUsageTable(conn)
             }
-            try _insert_application_usage(conn, event: event, appData: appData)
+            try insertApplicationUsage(conn, event: event, appData: appData)
         } catch {
             logger.error("Could not add app launch/quit event to database")
         }
     }
 
     /// log install requests and add to database
-    func log_install_request(_ request: [String: String]) {
+    func logInstallRequest(_ request: [String: String]) {
         guard let event = request["event"],
               let name = request["name"]
         else {
@@ -207,12 +207,12 @@ class ApplicationUsageRecorder {
         logger.debug("\(event): name: \(name) version: \(version)")
 
         do {
-            let conn = try _connect()
-            defer { _close(conn) }
-            if try !_detect_install_request_table(conn) {
-                try _create_install_request_table(conn)
+            let conn = try connect()
+            defer { close(conn) }
+            if try !detectInstallRequestTable(conn) {
+                try createInstallRequestTable(conn)
             }
-            try _insert_install_request(conn, request: request)
+            try insertInstallRequest(conn, request: request)
         } catch {
             logger.error("Could not add install/remove event to database")
         }
