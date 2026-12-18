@@ -21,6 +21,8 @@ import Foundation
 
 private let DEBUG = false
 private let APPNAME = "appusaged"
+private let MAX_REQUEST_SIZE = 16384
+private let READ_TIMEOUT = 5 // seconds
 
 class AppUsageHandlerError: MunkiError {}
 
@@ -70,7 +72,6 @@ class AppUsageHandler {
             ApplicationUsageRecorder().log_application_usage(event: event, appData: appData)
         }
     }
-
 }
 
 class AppUsageServerRequestHandler {
@@ -87,14 +88,20 @@ class AppUsageServerRequestHandler {
         let (uid, gid) = getpeerid()
         server.debugLog("Got request from uid \(uid), gid \(gid)")
         // read data
-        let requestData = try? readData(timeout: 1)
-
-        // try to parse it
-        guard let requestData else {
-            server.logError("Request data is nil")
-            try? sendString("ERROR:Empty request\n")
+        let requestData: Data
+        do {
+            requestData = try readData(maxsize: MAX_REQUEST_SIZE, timeout: READ_TIMEOUT)
+        } catch {
+            server.logError("Could not read request from uid \(uid): \(error)")
+            if let socketError = error as? UNIXDomainSocketError, socketError == .timeoutError {
+                try? sendString("ERROR:Timed out waiting for request\n")
+            } else {
+                try? sendString("ERROR:Could not read request\n")
+            }
             return
         }
+
+        // try to parse it
         guard let request = try? readPlist(fromData: requestData) as? PlistDict else {
             server.logError("Request is not a plist")
             server.logError(String(decoding: requestData, as: UTF8.self))
@@ -119,17 +126,40 @@ class AppUsageServerRequestHandler {
         }
     }
 
-    /// Reads data from the connected socket.
+    /// Reads a request from the connected socket.
+    ///
+    /// A single read() may return only part of the request, and clients don't close
+    /// their end of the connection after sending (they wait for our reply), so we
+    /// keep reading until the data parses as a plist, the connection fails, we've
+    /// read `maxsize` bytes, or `timeout` seconds have elapsed overall.
+    /// If some data was received before a failure or timeout, it's returned so the
+    /// caller can report a more accurate error; if nothing was received, throws.
     func readData(maxsize: Int = 1024, timeout: Int = 10) throws -> Data {
-        // read the data
-        do {
-            let data = try clientSocket.read(maxsize: maxsize, timeout: timeout)
-            server.debugLog("Received: \(data.count) bytes")
-            return data
-        } catch let e as UNIXDomainSocketError {
-            server.logError("Error reading from socket or connection closed")
-            throw e
+        var data = Data()
+        let deadline = Date().addingTimeInterval(Double(timeout))
+        while data.count < maxsize {
+            let remaining = Int(deadline.timeIntervalSinceNow.rounded(.up))
+            if remaining <= 0 {
+                if data.isEmpty {
+                    throw UNIXDomainSocketError.timeoutError
+                }
+                break
+            }
+            do {
+                try data.append(clientSocket.read(maxsize: maxsize - data.count, timeout: remaining))
+            } catch {
+                server.logError("Error reading from socket or connection closed: \(error)")
+                if data.isEmpty {
+                    throw error
+                }
+                break
+            }
+            server.debugLog("Received: \(data.count) bytes so far")
+            if (try? readPlist(fromData: data)) != nil {
+                break
+            }
         }
+        return data
     }
 
     /// Sends the provided data to the connected client.
