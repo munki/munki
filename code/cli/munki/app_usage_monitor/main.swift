@@ -73,6 +73,8 @@ class NotificationHandler: NSObject {
     let wsNotificationCenter = NSWorkspace.shared.notificationCenter
     let distributedNotificationCenter = DistributedNotificationCenter.default()
     private var lastLoggedError = ""
+    /// app path -> version; refreshed on launch events so in-place updates are picked up
+    private var versionCache = [String: String]()
 
     override init() {
         super.init()
@@ -111,11 +113,12 @@ class NotificationHandler: NSObject {
     /// Returns a dict with info about an application.
     /// Args:
     ///     appObject: NSRunningApplication object
+    ///     refreshVersion: if true, re-read the version from disk instead of using the cache
     /// Returns:
     ///     appDict: ["bundle_id": str,
     ///               "path": str,
     ///               "version": str]
-    func getInfoDictForApp(_ appObject: NSRunningApplication) -> [String: String] {
+    func getInfoDictForApp(_ appObject: NSRunningApplication, refreshVersion: Bool = false) -> [String: String] {
         var bundleID = ""
         var appPath = ""
         var appVersion = "0"
@@ -129,13 +132,16 @@ class NotificationHandler: NSObject {
             // use the base filename
             bundleID = (appPath as NSString).lastPathComponent
         }
-        if !appPath.isEmpty,
-           // try to get the version from the bundle's plist
-           let appInfoPlist = NSDictionary(
-               contentsOfFile: (appPath as NSString).appendingPathComponent("Contents/Info.plist")
-           ) as? PlistDict
-        {
-            appVersion = appInfoPlist["CFBundleShortVersionString"] as? String ?? appInfoPlist["CFBundleVersion"] as? String ?? "0"
+        if !appPath.isEmpty {
+            if !refreshVersion, let cachedVersion = versionCache[appPath] {
+                appVersion = cachedVersion
+            } else if let appInfoPlist = NSDictionary(
+                // try to get the version from the bundle's plist
+                contentsOfFile: (appPath as NSString).appendingPathComponent("Contents/Info.plist")
+            ) as? PlistDict {
+                appVersion = appInfoPlist["CFBundleShortVersionString"] as? String ?? appInfoPlist["CFBundleVersion"] as? String ?? "0"
+                versionCache[appPath] = appVersion
+            }
         }
         return ["bundle_id": bundleID,
                 "path": appPath,
@@ -166,7 +172,7 @@ class NotificationHandler: NSObject {
 
     func process(event: String, notification: NSNotification) {
         if let appObject = notification.userInfo?["NSWorkspaceApplicationKey"] as? NSRunningApplication {
-            let appDict = getInfoDictForApp(appObject)
+            let appDict = getInfoDictForApp(appObject, refreshVersion: event == "launch")
             send(
                 ["event": event,
                  "app_dict": appDict]
