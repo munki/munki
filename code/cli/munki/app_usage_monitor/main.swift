@@ -19,7 +19,9 @@
 
 import AppKit
 import Foundation
+import OSLog
 
+private let logger = Logger(subsystem: "com.googlecode.munki.app_usage_monitor", category: "")
 private let DEBUG = false
 private let APPUSAGED_SOCKET = "/var/run/appusaged"
 
@@ -70,6 +72,7 @@ class NotificationHandler: NSObject {
     let usage = AppUsageClient()
     let wsNotificationCenter = NSWorkspace.shared.notificationCenter
     let distributedNotificationCenter = DistributedNotificationCenter.default()
+    private var lastLoggedError = ""
 
     override init() {
         super.init()
@@ -91,7 +94,7 @@ class NotificationHandler: NSObject {
             name: NSWorkspace.didTerminateApplicationNotification,
             object: nil
         )
-        wsNotificationCenter.addObserver(
+        distributedNotificationCenter.addObserver(
             self,
             selector: #selector(requestedItemForInstall(_:)),
             name: NSNotification.Name("com.googlecode.munki.managedsoftwareupdate.installrequest"),
@@ -139,16 +142,35 @@ class NotificationHandler: NSObject {
                 "version": appVersion]
     }
 
+    /// Send a request to appusaged; log failures, but don't repeat the same message
+    private func send(_ request: PlistDict) {
+        var failure: String?
+        do {
+            let result = try usage.process(request)
+            if !result.hasPrefix("OK") {
+                failure = result
+            }
+        } catch {
+            failure = "\(error)"
+        }
+        if let failure {
+            // appusaged being down would otherwise log on every app switch
+            if failure != lastLoggedError {
+                logger.error("\(failure, privacy: .public)")
+                lastLoggedError = failure
+            }
+        } else {
+            lastLoggedError = ""
+        }
+    }
+
     func process(event: String, notification: NSNotification) {
         if let appObject = notification.userInfo?["NSWorkspaceApplicationKey"] as? NSRunningApplication {
             let appDict = getInfoDictForApp(appObject)
-            _ = try? usage.process(
+            send(
                 ["event": event,
                  "app_dict": appDict]
             )
-            // TODO: report result?
-            // TODO: handle errors during usage.process (log them?)
-            // (Note: Python version does nothing with result or errors)
         }
     }
 
@@ -170,14 +192,11 @@ class NotificationHandler: NSObject {
     /// Handle com.googlecode.munki.managedsoftwareupdate.installrequest
     @objc func requestedItemForInstall(_ notification: NSNotification) {
         if let installInfo = notification.userInfo as? [String: String] {
-            _ = try? usage.process(
+            send(
                 ["event": installInfo["event"] ?? "unknown",
                  "name": installInfo["name"] ?? "unknown",
                  "version": installInfo["version"] ?? "unknown"]
             )
-            // TODO: report result?
-            // TODO: handle errors during usage.process (log them?)
-            // (Note: Python version does nothing with result or errors)
         }
     }
 }
