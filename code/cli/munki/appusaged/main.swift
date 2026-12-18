@@ -249,19 +249,22 @@ func main() async -> Int32 {
     // check to see if we're root
     if NSUserName() != "root" {
         printStderr("You must run this as root!")
-        usleep(1_000_000 * 10)
+        // sleep to make launchd happy
+        sleep(10)
         return -1
     }
 
     if !verifyExecutableOwnershipAndPermissions() {
-        usleep(1_000_000 * 10)
+        // sleep to make launchd happy
+        sleep(10)
         return -1
     }
 
     // get socket file descriptor from launchd
     guard let socketFD = try? getSocketFd(APPNAME) else {
         munkiLog("Could not get socket descriptor from launchd", logFile: APPUSAGED_LOGFILENAME)
-        usleep(1_000_000 * 10)
+        // sleep to make launchd happy
+        sleep(10)
         return -1
     }
 
