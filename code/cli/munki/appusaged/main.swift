@@ -23,8 +23,32 @@ private let DEBUG = false
 private let APPNAME = "appusaged"
 private let MAX_REQUEST_SIZE = 16384
 private let READ_TIMEOUT = 5 // seconds
+private let MAX_LOGGED_LENGTH = 1000 // max characters of client-supplied text per log entry
 
 class AppUsageHandlerError: MunkiError {}
+
+/// Makes untrusted text safe to write to our log: control characters (including
+/// newlines, which could be used to forge log entries) are escaped, and long
+/// strings are truncated.
+private func sanitizedForLog(_ text: String, maxLength: Int = MAX_LOGGED_LENGTH) -> String {
+    var result = ""
+    var count = 0
+    for scalar in text.unicodeScalars {
+        if count >= maxLength {
+            let remaining = text.unicodeScalars.count - count
+            result += "...(\(remaining) more characters)"
+            break
+        }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse:
+            result += "\\u{" + String(scalar.value, radix: 16) + "}"
+        default:
+            result.unicodeScalars.append(scalar)
+        }
+        count += 1
+    }
+    return result
+}
 
 /// Class for working with appusage
 class AppUsageHandler {
@@ -43,7 +67,7 @@ class AppUsageHandler {
         var description = String(describing: request)
         description = description.replacingOccurrences(of: "\n    ", with: " ")
         description = description.replacingOccurrences(of: "\n", with: " ")
-        return description
+        return sanitizedForLog(description)
     }
 
     /// Handle a usage request
@@ -104,7 +128,7 @@ class AppUsageServerRequestHandler {
         // try to parse it
         guard let request = try? readPlist(fromData: requestData) as? PlistDict else {
             server.logError("Request is not a plist")
-            server.logError(String(decoding: requestData, as: UTF8.self))
+            server.logError(sanitizedForLog(String(decoding: requestData, as: UTF8.self)))
             try? sendString("ERROR:Malformed request: not a plist\n")
             return
         }
