@@ -46,27 +46,31 @@ class AppUsageHandler {
 
     /// Handle a usage request
     func handle() throws {
-        if let event = request["event"] as? String {
-            if ["install", "remove"].contains(event) {
-                // record App install/removal request
-                server.log("App install/removal request from uid \(uid)")
-                server.log(requestDescription())
-                if let installRequest = request as? [String: String] {
-                    ApplicationUsageRecorder().log_install_request(installRequest)
-                }
-            } else {
-                // record app usage event
-                server.log("App usage event from uid \(uid)")
-                server.log(requestDescription())
-                if let appData = request["app_dict"] as? [String: String] {
-                    ApplicationUsageRecorder().log_application_usage(event: event, appData: appData)
-                }
-            }
-        } else {
+        guard let event = request["event"] as? String else {
             server.logError("No 'event' in request")
             throw AppUsageHandlerError("No 'event' in request")
         }
+        if ["install", "remove"].contains(event) {
+            // record App install/removal request
+            server.log("App install/removal request from uid \(uid)")
+            server.log(requestDescription())
+            guard let installRequest = request as? [String: String] else {
+                server.logError("Install/removal request contains non-string values")
+                throw AppUsageHandlerError("Malformed install/removal request")
+            }
+            ApplicationUsageRecorder().log_install_request(installRequest)
+        } else {
+            // record app usage event
+            server.log("App usage event from uid \(uid)")
+            server.log(requestDescription())
+            guard let appData = request["app_dict"] as? [String: String] else {
+                server.logError("Missing or malformed 'app_dict' in usage event")
+                throw AppUsageHandlerError("Missing or malformed 'app_dict'")
+            }
+            ApplicationUsageRecorder().log_application_usage(event: event, appData: appData)
+        }
     }
+
 }
 
 class AppUsageServerRequestHandler {
