@@ -196,13 +196,18 @@ class NotificationHandler: NSObject {
 
     /// Handle com.googlecode.munki.managedsoftwareupdate.installrequest
     @objc func requestedItemForInstall(_ notification: NSNotification) {
-        if let installInfo = notification.userInfo as? [String: String] {
-            send(
-                ["event": installInfo["event"] ?? "unknown",
-                 "name": installInfo["name"] ?? "unknown",
-                 "version": installInfo["version"] ?? "unknown"]
-            )
+        guard let installInfo = notification.userInfo as? [String: String],
+              let event = installInfo["event"], !event.isEmpty,
+              let name = installInfo["name"], !name.isEmpty
+        else {
+            logger.warning("Ignoring malformed install request notification")
+            return
         }
+        send(
+            ["event": event,
+             "name": name,
+             "version": installInfo["version"] ?? "0"]
+        )
     }
 }
 
