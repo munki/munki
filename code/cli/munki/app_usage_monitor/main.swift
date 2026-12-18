@@ -216,11 +216,8 @@ func main() {
     // know we are interested in notifications
     let handler = NotificationHandler()
     withExtendedLifetime(handler) {
-        while true {
-            // listen for notifications forever
-            // give time to the runloop so we can actually get notifications
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-        }
+        // listen for notifications forever
+        RunLoop.main.run()
     }
 }
 
