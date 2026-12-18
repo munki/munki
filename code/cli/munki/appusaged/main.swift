@@ -265,24 +265,17 @@ func main() async -> Int32 {
         return -1
     }
 
-    /*
-     guard let daemon = try? AppUsageServer(socketPath: "/Users/Shared/appusaged.socket", debug: DEBUG)
-     else {
-          munkiLog("Could not initialize \(APPNAME)", logFile: LOGFILENAME)
-          return -1
-      }
-     */
     let daemon = AppUsageServer(fd: socketFD, debug: DEBUG)
     daemon.rotateServerLog()
-    // daemon.log("\(APPNAME) starting")
     do {
         try await daemon.run(withTimeout: 10)
         // try await daemon.run()
     } catch {
         daemon.logError("\(APPNAME) failed: \(error)")
+        return 1
     }
     return 0
 }
 
 // run it!
-await exit(main())
+exit(main())
