@@ -61,9 +61,8 @@ class AppUsageClient {
     /// Send a request and return the result
     func process(_ request: PlistDict) throws -> String {
         try connect()
-        let result = try sendRequest(request)
-        disconnect()
-        return result
+        defer { disconnect() }
+        return try sendRequest(request)
     }
 }
 
