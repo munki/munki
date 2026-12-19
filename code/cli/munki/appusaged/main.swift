@@ -22,7 +22,7 @@ import Foundation
 private let DEBUG = false
 private let APPNAME = "appusaged"
 private let MAX_REQUEST_SIZE = 16384
-private let READ_TIMEOUT = 5 // seconds
+private let READ_TIMEOUT = 2 // seconds
 private let MAX_LOGGED_LENGTH = 1000 // max characters of client-supplied text per log entry
 
 class AppUsageHandlerError: MunkiError {}
@@ -110,6 +110,7 @@ class AppUsageServerRequestHandler {
     func handle() async {
         server.debugLog("Handling appusage request")
         let (uid, gid) = getpeerid()
+        // since any user can submit usage events, just log the info
         server.debugLog("Got request from uid \(uid), gid \(gid)")
         // read data
         let requestData: Data
@@ -307,14 +308,13 @@ func main() async -> Int32 {
         munkiLog("Could not get socket descriptor from launchd", logFile: APPUSAGED_LOGFILENAME)
         // sleep to make launchd happy
         sleep(10)
-        return -1
+        return 1
     }
 
     let daemon = AppUsageServer(fd: socketFD, debug: DEBUG)
     daemon.rotateServerLog()
     do {
         try await daemon.run(withTimeout: 10)
-        // try await daemon.run()
     } catch {
         daemon.logError("\(APPNAME) failed: \(error)")
         return 1
