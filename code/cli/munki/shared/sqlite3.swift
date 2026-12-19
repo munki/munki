@@ -33,6 +33,8 @@ enum SQL3Status {
     static let error = SQLITE_ERROR
     static let row = SQLITE_ROW
     static let done = SQLITE_DONE
+    static let corrupt = SQLITE_CORRUPT
+    static let notADatabase = SQLITE_NOTADB
 }
 
 /// General error class for errors
@@ -164,6 +166,11 @@ class SQL3Connection {
             return String(cString: cstr)
         }
         return ""
+    }
+
+    /// The result code of the most recent failed call on this connection
+    func errorCode() -> Int32 {
+        return sqlite3_errcode(db)
     }
 
     func execute(_ text: String) throws {

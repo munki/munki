@@ -233,6 +233,7 @@
 		C05ED27F2FDB59F700AFA64D /* dictutils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED26F2FDB59F700AFA64D /* dictutils.swift */; };
 		C05ED2802FDB59F700AFA64D /* dictutils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED26F2FDB59F700AFA64D /* dictutils.swift */; };
 		C05ED2812FDB59F700AFA64D /* dictutils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED26F2FDB59F700AFA64D /* dictutils.swift */; };
+		C0A9B0012FE000010000A002 /* appusageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A001 /* appusageTests.swift */; };
 		C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */; };
 		C0684DCB2DB3F0780091E774 /* SignalHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C213C2C88CACE0023E9D9 /* SignalHandler.swift */; };
 		C0684DCC2DB3F0A00091E774 /* UNIXProcessInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C21392C88CA1F0023E9D9 /* UNIXProcessInfo.swift */; };
@@ -818,6 +819,7 @@
 		C05DB2022DAC53150081FACD /* manifestutil */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = manifestutil; sourceTree = BUILT_PRODUCTS_DIR; };
 		C05DB2122DAC67760081FACD /* manifestutil-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "manifestutil-Bridging-Header.h"; sourceTree = "<group>"; };
 		C05ED26F2FDB59F700AFA64D /* dictutils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = dictutils.swift; sourceTree = "<group>"; };
+		C0A9B0012FE000010000A001 /* appusageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = appusageTests.swift; sourceTree = "<group>"; };
 		C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = dictutilsTests.swift; sourceTree = "<group>"; };
 		C0684DD12DBFDBD20091E774 /* precache_agent */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = precache_agent; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0684E2D2DC040450091E774 /* installhelper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = installhelper; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1455,6 +1457,7 @@
 				C0AD96292F3E58D80029A293 /* versionutilsTests.swift */,
 				C0AD962A2F3E58D80029A293 /* xattrTests.swift */,
 				C0AD96172F3E58D80029A293 /* fixtures */,
+				C0A9B0012FE000010000A001 /* appusageTests.swift */,
 				C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */,
 				C05198F630096AAB0037F084 /* dmgutilsTests.swift */,
 			);
@@ -2290,6 +2293,7 @@
 				C058EF9D2DCFA4B2002775E0 /* MiddlewareFactory.swift in Sources */,
 				C0684EA92DC83B9A0091E774 /* appleupdates.swift in Sources */,
 				C0684E852DC7C6220091E774 /* download.swift in Sources */,
+				C0A9B0012FE000010000A002 /* appusageTests.swift in Sources */,
 				C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */,
 				C0684E942DC7E3BC0091E774 /* dmgutils.swift in Sources */,
 				C0684E992DC7E5440091E774 /* unusedsoftware.swift in Sources */,

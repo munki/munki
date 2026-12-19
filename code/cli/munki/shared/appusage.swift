@@ -32,15 +32,17 @@ class ApplicationUsageError: MunkiError {}
 /// Also tracks Munki selfservice install and removal requests.
 class ApplicationUsageRecorder {
     var logger = MunkiLogger(logname: APPUSAGED_LOGFILENAME)
+    let databasePath: String
 
-    private func connect(_ databasePath: String = "") throws -> SQL3Connection {
-        var db = ""
-        if !databasePath.isEmpty {
-            db = databasePath
-        } else {
-            db = appUsageDBPath()
-        }
-        return try SQL3Connection(db)
+    /// - Parameter databasePath: location of the database; defaults to the standard
+    ///   application usage database (tests can supply their own)
+    init(databasePath: String? = nil) {
+        self.databasePath = databasePath ?? appUsageDBPath()
+    }
+
+    /// Opens a connection to our database, or to the database at `path` if given
+    private func connect(_ path: String = "") throws -> SQL3Connection {
+        return try SQL3Connection(path.isEmpty ? databasePath : path)
     }
 
     private func close(_ conn: SQL3Connection) {
@@ -167,12 +169,149 @@ class ApplicationUsageRecorder {
         }
     }
 
-    private func recoverDatabase() {
-        // TODO: implement this
+    /// Returns true if a result code means the database file is damaged
+    private func isCorruptionCode(_ code: Int32) -> Bool {
+        return code == SQL3Status.corrupt || code == SQL3Status.notADatabase
     }
 
-    private func verifyDatabase() {
-        // TODO: implement this
+    /// Checks the integrity of the database file.
+    /// Returns false only if the database is damaged; problems that don't indicate
+    /// damage (the file is missing, can't be opened, is locked) return true, since
+    /// rebuilding the database wouldn't fix them.
+    private func verifyDatabase() -> Bool {
+        guard FileManager.default.fileExists(atPath: databasePath),
+              let conn = try? connect()
+        else {
+            return true
+        }
+        defer { close(conn) }
+        do {
+            let check = try SQL3Statement(connection: conn, SQLString: "PRAGMA integrity_check")
+            // a healthy database returns a single row containing "ok"
+            var result = check.step()
+            var isOK = true
+            while result == SQL3Status.row {
+                if check.text(column: 0) != "ok" {
+                    isOK = false
+                }
+                result = check.step()
+            }
+            if result != SQL3Status.done {
+                return !isCorruptionCode(result)
+            }
+            return isOK
+        } catch {
+            return !isCorruptionCode(conn.errorCode())
+        }
+    }
+
+    /// Copies as many rows as can be read from a table in `old` into the same table in `new`.
+    /// Every table has TEXT columns followed by last_time and number_times.
+    /// Returns the number of rows copied.
+    private func copyRows(from old: SQL3Connection, to new: SQL3Connection, table: String, textColumns: [String]) -> Int {
+        let columns = textColumns + ["last_time", "number_times"]
+        var copied = 0
+        do {
+            let select = try SQL3Statement(
+                connection: old, SQLString: "SELECT \(columns.joined(separator: ", ")) FROM \(table)"
+            )
+            let placeholders = Array(repeating: "?", count: columns.count).joined(separator: ", ")
+            let insert = try SQL3Statement(
+                connection: new, SQLString: "INSERT OR IGNORE INTO \(table) VALUES (\(placeholders))"
+            )
+            // keep going until we hit the first row we can't read
+            while select.step() == SQL3Status.row {
+                // skip rows with an empty bundle_id or item_name
+                if select.text(column: 1).isEmpty {
+                    continue
+                }
+                try insert.reset()
+                for (index, _) in textColumns.enumerated() {
+                    try insert.bindText(select.text(column: Int32(index)), position: Int32(index + 1))
+                }
+                let count = textColumns.count
+                try insert.bindInt64(Int(select.int64(column: Int32(count))), position: Int32(count + 1))
+                try insert.bindInt64(Int(select.int64(column: Int32(count + 1))), position: Int32(count + 2))
+                if insert.step() == SQL3Status.done {
+                    copied += 1
+                }
+            }
+        } catch {
+            logger.error("Error recovering rows from \(table): \(error)")
+        }
+        return copied
+    }
+
+    /// Rebuilds a damaged database, keeping whatever rows can still be read.
+    /// The damaged file is saved with a .corrupt extension.
+    /// Returns the number of rows recovered.
+    private func recoverDatabase() throws -> Int {
+        let fileManager = FileManager.default
+        let dbPath = databasePath
+        let tmpPath = dbPath + ".tmp.\(getpid())"
+        let backupPath = dbPath + ".corrupt"
+        try? fileManager.removeItem(atPath: tmpPath)
+        defer { try? fileManager.removeItem(atPath: tmpPath) }
+
+        var recovered = 0
+        do {
+            let newConn = try connect(tmpPath)
+            defer { close(newConn) }
+            try createApplicationUsageTable(newConn)
+            try createInstallRequestTable(newConn)
+            if let oldConn = try? connect() {
+                defer { close(oldConn) }
+                recovered += copyRows(
+                    from: oldConn, to: newConn, table: "application_usage",
+                    textColumns: ["event", "bundle_id", "app_version", "app_path"]
+                )
+                recovered += copyRows(
+                    from: oldConn, to: newConn, table: "install_requests",
+                    textColumns: ["event", "item_name", "item_version"]
+                )
+            }
+        }
+
+        // the new database should be readable by the same users as the old one
+        if let attributes = try? fileManager.attributesOfItem(atPath: dbPath) {
+            var newAttributes = [FileAttributeKey: Any]()
+            for key in [FileAttributeKey.posixPermissions, .ownerAccountID, .groupOwnerAccountID] {
+                newAttributes[key] = attributes[key]
+            }
+            try? fileManager.setAttributes(newAttributes, ofItemAtPath: tmpPath)
+        }
+        // keep a copy of the damaged file, and clear out journal files that
+        // belong to it so they aren't applied to the new database
+        try? fileManager.removeItem(atPath: backupPath)
+        try? fileManager.copyItem(atPath: dbPath, toPath: backupPath)
+        for suffix in ["-journal", "-wal", "-shm"] {
+            try? fileManager.removeItem(atPath: dbPath + suffix)
+        }
+        // rename() atomically replaces the old file
+        if rename(tmpPath, dbPath) != 0 {
+            throw ApplicationUsageError("Could not replace database: \(String(cString: strerror(errno)))")
+        }
+        return recovered
+    }
+
+    /// Runs `work` against the database. If it fails and the database turns out to be
+    /// damaged, rebuilds the database and tries once more.
+    private func withDatabase(_ work: (SQL3Connection) throws -> Void) throws {
+        do {
+            let conn = try connect()
+            defer { close(conn) }
+            try work(conn)
+        } catch {
+            if verifyDatabase() {
+                throw error
+            }
+            logger.warning("Database is damaged; rebuilding it")
+            let recovered = try recoverDatabase()
+            logger.warning("Recovered \(recovered) rows")
+            let conn = try connect()
+            defer { close(conn) }
+            try work(conn)
+        }
     }
 
     /// log application usage and add to database
@@ -186,12 +325,12 @@ class ApplicationUsageRecorder {
         logger.debug(sanitizedForLog("\(event): bundle_id: \(bundleId) version: \(version) path:\(path)"))
 
         do {
-            let conn = try connect()
-            defer { close(conn) }
-            if try !detectApplicationUsageTable(conn) {
-                try createApplicationUsageTable(conn)
+            try withDatabase { conn in
+                if try !detectApplicationUsageTable(conn) {
+                    try createApplicationUsageTable(conn)
+                }
+                try insertApplicationUsage(conn, event: event, appData: appData)
             }
-            try insertApplicationUsage(conn, event: event, appData: appData)
         } catch {
             logger.error("Could not add app launch/quit event to database: \(error)")
             throw ApplicationUsageError("Could not record app usage event")
@@ -210,12 +349,12 @@ class ApplicationUsageRecorder {
         logger.debug(sanitizedForLog("\(event): name: \(name) version: \(version)"))
 
         do {
-            let conn = try connect()
-            defer { close(conn) }
-            if try !detectInstallRequestTable(conn) {
-                try createInstallRequestTable(conn)
+            try withDatabase { conn in
+                if try !detectInstallRequestTable(conn) {
+                    try createInstallRequestTable(conn)
+                }
+                try insertInstallRequest(conn, request: request)
             }
-            try insertInstallRequest(conn, request: request)
         } catch {
             logger.error("Could not add install/remove event to database: \(error)")
             throw ApplicationUsageError("Could not record install/remove request")
