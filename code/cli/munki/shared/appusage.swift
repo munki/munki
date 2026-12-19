@@ -280,10 +280,17 @@ class ApplicationUsageRecorder {
             }
             try? fileManager.setAttributes(newAttributes, ofItemAtPath: tmpPath)
         }
-        // keep a copy of the damaged file, and clear out journal files that
-        // belong to it so they aren't applied to the new database
+        // keep a copy of the damaged file; if we can't, leave it where it is
+        // rather than destroy the only copy of the old data
         try? fileManager.removeItem(atPath: backupPath)
-        try? fileManager.copyItem(atPath: dbPath, toPath: backupPath)
+        do {
+            try fileManager.copyItem(atPath: dbPath, toPath: backupPath)
+        } catch {
+            logger.error("Could not save a copy of the damaged database: \(error)")
+            throw ApplicationUsageError("Could not save a copy of the damaged database")
+        }
+        // clear out journal files that belong to the damaged file so they
+        // aren't applied to the new database
         for suffix in ["-journal", "-wal", "-shm"] {
             try? fileManager.removeItem(atPath: dbPath + suffix)
         }

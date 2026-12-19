@@ -205,6 +205,26 @@ struct applicationUsageRecoveryTests {
     }
 
     /// File permissions are preserved on a rebuilt DB
+    @Test func damagedDatabaseIsKeptWhenBackupCannotBeSaved() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 500)
+        try db.damageData()
+        let damagedContents = try Data(contentsOf: URL(fileURLWithPath: db.path))
+
+        // an immutable file in the backup's place can be neither removed nor overwritten
+        try Data("old backup".utf8).write(to: URL(fileURLWithPath: db.backupPath))
+        try #require(chflags(db.backupPath, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(db.backupPath, 0) }
+
+        #expect(throws: ApplicationUsageError.self) {
+            try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        }
+        // the damaged database wasn't replaced, and no temporary files were left behind
+        #expect(try Data(contentsOf: URL(fileURLWithPath: db.path)) == damagedContents)
+        let files = try FileManager.default.contentsOfDirectory(atPath: db.directory).sorted()
+        #expect(files == ["application_usage.sqlite", "application_usage.sqlite.corrupt"])
+    }
+
     @Test func rebuiltDatabaseKeepsFilePermissions() throws {
         let db = try ScratchDatabase()
         try db.populate(usageRows: 500)
