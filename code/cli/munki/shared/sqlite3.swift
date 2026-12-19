@@ -144,7 +144,10 @@ class SQL3Connection {
 
     func close() throws {
         if db != nil {
-            let resultcode = sqlite3_close(db)
+            // close_v2 doesn't fail if statements are still unfinalized; it defers the real
+            // close until the last one is finalized. With plain sqlite3_close the connection
+            // would stay open, and since we drop our pointer here, never be closed.
+            let resultcode = sqlite3_close_v2(db)
             db = nil
             if resultcode != SQLITE_OK {
                 throw SQL3Error("Error closing database: \(resultcode)")

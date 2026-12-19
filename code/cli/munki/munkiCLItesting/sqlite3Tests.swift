@@ -1,0 +1,75 @@
+//
+//  sqlite3Tests.swift
+//  munkiCLItesting
+//
+//  Created by Greg Neagle on 12/19/26.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//       https://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+
+import Foundation
+import Testing
+
+struct sqlite3ConnectionTests {
+    /// Makes a database containing a table with a few rows; returns its path
+    private func makeDatabase() throws -> (directory: String, path: String) {
+        let directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("sqlite3Tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = (directory as NSString).appendingPathComponent("test.sqlite")
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        try conn.execute("CREATE TABLE items (name TEXT)")
+        try conn.execute("INSERT INTO items VALUES ('one'), ('two'), ('three')")
+        return (directory, path)
+    }
+
+    @Test func closeSucceedsAndReleasesConnection() throws {
+        let (directory, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection(path)
+        try conn.close()
+        #expect(conn.db == nil)
+        // closing again is harmless
+        try conn.close()
+    }
+
+    @Test func closeWithUnfinalizedStatementDoesNotThrow() throws {
+        let (directory, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection(path)
+        let statement = try SQL3Statement(connection: conn, SQLString: "SELECT name FROM items")
+        #expect(statement.step() == SQL3Status.row)
+        try conn.close()
+        #expect(conn.db == nil)
+    }
+
+    @Test func connectionClosedWithUnfinalizedStatementIsReleasedWithTheStatement() throws {
+        let (directory, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+
+        var statement: SQL3Statement?
+        do {
+            let reader = try SQL3Connection(path)
+            statement = try SQL3Statement(connection: reader, SQLString: "SELECT name FROM items")
+            // stepping into the result set leaves a read lock on the database file
+            #expect(statement?.step() == SQL3Status.row)
+            try reader.close()
+        }
+        // once the statement goes away, the connection is really closed and the lock released.
+        // If the connection had leaked, this write would wait out the busy timeout and fail.
+        statement = nil
+        let writer = try SQL3Connection(path)
+        defer { try? writer.close() }
+        try writer.execute("INSERT INTO items VALUES ('four')")
+    }
+}
