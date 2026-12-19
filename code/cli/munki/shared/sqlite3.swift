@@ -51,6 +51,9 @@ struct SQL3Error: Error, CustomStringConvertible {
     }
 }
 
+/// How long (in milliseconds) to wait for a locked database before giving up
+let SQL3_BUSY_TIMEOUT_MS: Int32 = 2000
+
 let SQLITE_STATIC = unsafeBitCast(0, to: sqlite3_destructor_type.self)
 let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -159,6 +162,9 @@ class SQL3Connection {
             db = nil
             throw SQL3Error("Error opening database: \(resultcode)")
         }
+        // if another connection has the database locked, wait a bit for it to be released
+        // instead of failing immediately with SQLITE_BUSY
+        sqlite3_busy_timeout(db, SQL3_BUSY_TIMEOUT_MS)
     }
 
     func errorMessage() -> String {

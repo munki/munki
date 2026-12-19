@@ -134,7 +134,7 @@ class ApplicationUsageRecorder {
 
         let result = upsert.step()
         if result != SQL3Status.done {
-            throw SQL3Error("Unexpected SQL insert/update result: \(result)")
+            throw SQL3Error("Unexpected SQL insert/update result: \(result): \(conn.errorMessage())")
         }
     }
 
@@ -165,7 +165,7 @@ class ApplicationUsageRecorder {
 
         let result = upsert.step()
         if result != SQL3Status.done {
-            throw SQL3Error("Unexpected SQL insert/update result: \(result)")
+            throw SQL3Error("Unexpected SQL insert/update result: \(result): \(conn.errorMessage())")
         }
     }
 

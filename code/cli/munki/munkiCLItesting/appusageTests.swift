@@ -245,3 +245,22 @@ struct applicationUsageRecoveryTests {
         #expect(try db.usageRowCount() == 20)
     }
 }
+
+struct applicationUsageLockingTests {
+    @Test func writeWaitsForBriefLockOnDatabase() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 5)
+
+        // hold an exclusive lock on the database, and release it shortly after the write starts
+        let locker = try SQL3Connection(db.path)
+        try locker.execute("BEGIN EXCLUSIVE")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+            try? locker.execute("COMMIT")
+            try? locker.close()
+        }
+
+        try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        #expect(try db.installRequestRowCount() == 2)
+        #expect(FileManager.default.fileExists(atPath: db.backupPath) == false)
+    }
+}
