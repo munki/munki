@@ -84,7 +84,7 @@ class AppUsageHandler {
                 server.logError("Install/removal request contains non-string values")
                 throw AppUsageHandlerError("Malformed install/removal request")
             }
-            ApplicationUsageRecorder().logInstallRequest(installRequest)
+            try ApplicationUsageRecorder().logInstallRequest(installRequest)
         } else {
             // record app usage event
             server.log("App usage event from uid \(uid)")
@@ -93,7 +93,7 @@ class AppUsageHandler {
                 server.logError("Missing or malformed 'app_dict' in usage event")
                 throw AppUsageHandlerError("Missing or malformed 'app_dict'")
             }
-            ApplicationUsageRecorder().logApplicationUsage(event: event, appData: appData)
+            try ApplicationUsageRecorder().logApplicationUsage(event: event, appData: appData)
         }
     }
 }

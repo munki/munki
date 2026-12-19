@@ -26,6 +26,8 @@ func appUsageDBPath() -> String {
     return managedInstallsDir(subpath: "application_usage.sqlite")
 }
 
+class ApplicationUsageError: MunkiError {}
+
 /// Tracks application launches, activations, and quits.
 /// Also tracks Munki selfservice install and removal requests.
 class ApplicationUsageRecorder {
@@ -174,10 +176,10 @@ class ApplicationUsageRecorder {
     }
 
     /// log application usage and add to database
-    func logApplicationUsage(event: String, appData: [String: String]) {
+    func logApplicationUsage(event: String, appData: [String: String]) throws {
         guard let bundleId = appData["bundle_id"] else {
             logger.warning("Application object had no bundle_id")
-            return
+            throw ApplicationUsageError("Application object had no bundle_id")
         }
         let version = appData["version"] ?? "<no version>"
         let path = appData["path"] ?? "<no path>"
@@ -191,17 +193,18 @@ class ApplicationUsageRecorder {
             }
             try insertApplicationUsage(conn, event: event, appData: appData)
         } catch {
-            logger.error("Could not add app launch/quit event to database")
+            logger.error("Could not add app launch/quit event to database: \(error)")
+            throw ApplicationUsageError("Could not record app usage event")
         }
     }
 
     /// log install requests and add to database
-    func logInstallRequest(_ request: [String: String]) {
+    func logInstallRequest(_ request: [String: String]) throws {
         guard let event = request["event"],
               let name = request["name"]
         else {
             logger.warning("Request dict is missing event or name")
-            return
+            throw ApplicationUsageError("Request is missing event or name")
         }
         let version = request["version"] ?? "<no_version>"
         logger.debug("\(event): name: \(name) version: \(version)")
@@ -214,7 +217,8 @@ class ApplicationUsageRecorder {
             }
             try insertInstallRequest(conn, request: request)
         } catch {
-            logger.error("Could not add install/remove event to database")
+            logger.error("Could not add install/remove event to database: \(error)")
+            throw ApplicationUsageError("Could not record install/remove request")
         }
     }
 }
