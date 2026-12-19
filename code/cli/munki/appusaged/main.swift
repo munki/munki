@@ -23,32 +23,8 @@ private let DEBUG = false
 private let APPNAME = "appusaged"
 private let MAX_REQUEST_SIZE = 16384
 private let READ_TIMEOUT = 2 // seconds
-private let MAX_LOGGED_LENGTH = 1000 // max characters of client-supplied text per log entry
 
 class AppUsageHandlerError: MunkiError {}
-
-/// Makes untrusted text safe to write to our log: control characters (including
-/// newlines, which could be used to forge log entries) are escaped, and long
-/// strings are truncated.
-private func sanitizedForLog(_ text: String, maxLength: Int = MAX_LOGGED_LENGTH) -> String {
-    var result = ""
-    var count = 0
-    for scalar in text.unicodeScalars {
-        if count >= maxLength {
-            let remaining = text.unicodeScalars.count - count
-            result += "...(\(remaining) more characters)"
-            break
-        }
-        switch scalar.properties.generalCategory {
-        case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse:
-            result += "\\u{" + String(scalar.value, radix: 16) + "}"
-        default:
-            result.unicodeScalars.append(scalar)
-        }
-        count += 1
-    }
-    return result
-}
 
 /// Class for working with appusage
 class AppUsageHandler {

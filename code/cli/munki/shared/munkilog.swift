@@ -206,3 +206,26 @@ class MunkiLogger {
         }
     }
 }
+
+/// Makes untrusted text safe to write to our log: control characters (including
+/// newlines, which could be used to forge log entries) are escaped, and long
+/// strings are truncated to `maxLength` characters.
+func sanitizedForLog(_ text: String, maxLength: Int = 1000) -> String {
+    var result = ""
+    var count = 0
+    for scalar in text.unicodeScalars {
+        if count >= maxLength {
+            let remaining = text.unicodeScalars.count - count
+            result += "...(\(remaining) more characters)"
+            break
+        }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned, .privateUse:
+            result += "\\u{" + String(scalar.value, radix: 16) + "}"
+        default:
+            result.unicodeScalars.append(scalar)
+        }
+        count += 1
+    }
+    return result
+}

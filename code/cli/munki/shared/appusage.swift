@@ -183,7 +183,7 @@ class ApplicationUsageRecorder {
         }
         let version = appData["version"] ?? "<no version>"
         let path = appData["path"] ?? "<no path>"
-        logger.debug("\(event): bundle_id: \(bundleId) version: \(version) path:\(path)")
+        logger.debug(sanitizedForLog("\(event): bundle_id: \(bundleId) version: \(version) path:\(path)"))
 
         do {
             let conn = try connect()
@@ -207,7 +207,7 @@ class ApplicationUsageRecorder {
             throw ApplicationUsageError("Request is missing event or name")
         }
         let version = request["version"] ?? "<no_version>"
-        logger.debug("\(event): name: \(name) version: \(version)")
+        logger.debug(sanitizedForLog("\(event): name: \(name) version: \(version)"))
 
         do {
             let conn = try connect()
