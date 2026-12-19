@@ -1,0 +1,247 @@
+//
+//  appusageTests.swift
+//  munkiCLItesting
+//
+//  Created by Greg Neagle on 12/19/26.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//       https://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+
+import Foundation
+import Testing
+
+/// A scratch directory holding a database for one test; removed when the test ends
+private final class ScratchDatabase {
+    let directory: String
+    let path: String
+    var backupPath: String { path + ".corrupt" }
+
+    init() throws {
+        directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("appusageTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        path = (directory as NSString).appendingPathComponent("application_usage.sqlite")
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(atPath: directory)
+    }
+
+    func recorder() -> ApplicationUsageRecorder {
+        return ApplicationUsageRecorder(databasePath: path)
+    }
+
+    /// Runs a query that returns a single integer
+    func scalar(_ query: String) throws -> Int {
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn, SQLString: query)
+        guard statement.step() == SQL3Status.row else {
+            throw SQL3Error("No result for \(query)")
+        }
+        return Int(statement.int64(column: 0))
+    }
+
+    func usageRowCount() throws -> Int {
+        return try scalar("SELECT COUNT(*) FROM application_usage")
+    }
+
+    func installRequestRowCount() throws -> Int {
+        return try scalar("SELECT COUNT(*) FROM install_requests")
+    }
+
+    func isIntact() throws -> Bool {
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn, SQLString: "PRAGMA integrity_check")
+        return statement.step() == SQL3Status.row && statement.text(column: 0) == "ok"
+    }
+
+    /// Fills usage and install request tables with `count` rows each and an extra install request
+    func populate(usageRows count: Int) throws {
+        let recorder = recorder()
+        for index in 0 ..< count {
+            try recorder.logApplicationUsage(
+                event: "launch",
+                appData: ["bundle_id": "com.example.app\(index)", "version": "1.0", "path": "/Applications/App\(index).app"]
+            )
+        }
+        try recorder.logInstallRequest(["event": "install", "name": "Firefox", "version": "1.0"])
+    }
+
+    /// Overwrites the last third of the file with junk, leaving the header, schema and
+    /// the earliest rows readable but the rest of the data damaged
+    func damageData() throws {
+        // This helper is tied to SQLite's 4096-byte page size. It reads the size from the file's
+        // length, not from the header. If the page size default ever changes, the
+        // "too small to damage" check could fire.
+
+        let handle = try FileHandle(forUpdating: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        let pageSize: UInt64 = 4096
+        let pages = size / pageSize
+        try #require(pages >= 6, "database too small to damage")
+        let start = (pages * 2 / 3) * pageSize
+        try handle.seek(toOffset: start)
+        handle.write(Data(repeating: 0xA5, count: Int(size - start)))
+    }
+
+    /// Replaces the file's contents with something that isn't a database
+    func replaceWithGarbage() throws {
+        try Data(repeating: 0x42, count: 512).write(to: URL(fileURLWithPath: path))
+    }
+}
+
+struct applicationUsageRecordingTests {
+    /// Does a launch event create the expected record?
+    @Test func logApplicationUsageCreatesRecord() throws {
+        let db = try ScratchDatabase()
+        try db.recorder().logApplicationUsage(
+            event: "launch",
+            appData: ["bundle_id": "com.example.app", "version": "2.0", "path": "/Applications/App.app"]
+        )
+        #expect(try db.usageRowCount() == 1)
+        #expect(try db.scalar("SELECT number_times FROM application_usage WHERE bundle_id = 'com.example.app'") == 1)
+    }
+
+    /// Test that a repeated event bumps number_times and doesn't add a row.
+    @Test func logApplicationUsageRepeatedEventIncrementsCount() throws {
+        let db = try ScratchDatabase()
+        let recorder = db.recorder()
+        let appData = ["bundle_id": "com.example.app", "version": "2.0", "path": "/Applications/App.app"]
+        try recorder.logApplicationUsage(event: "launch", appData: appData)
+        try recorder.logApplicationUsage(event: "launch", appData: appData)
+        #expect(try db.usageRowCount() == 1)
+        #expect(try db.scalar("SELECT number_times FROM application_usage") == 2)
+    }
+
+    /// Test that launch and quit are separate records
+    @Test func logApplicationUsageDifferentEventsAreSeparateRecords() throws {
+        let db = try ScratchDatabase()
+        let recorder = db.recorder()
+        let appData = ["bundle_id": "com.example.app", "version": "2.0", "path": "/Applications/App.app"]
+        try recorder.logApplicationUsage(event: "launch", appData: appData)
+        try recorder.logApplicationUsage(event: "quit", appData: appData)
+        #expect(try db.usageRowCount() == 2)
+    }
+
+    /// Test that a missing bundle_id throws ApplicationUsageError
+    @Test func logApplicationUsageWithoutBundleIDThrows() throws {
+        let db = try ScratchDatabase()
+        #expect(throws: ApplicationUsageError.self) {
+            try db.recorder().logApplicationUsage(event: "launch", appData: ["path": "/Applications/App.app"])
+        }
+    }
+
+    /// Does an install request create the expected record?
+    @Test func logInstallRequestCreatesRecord() throws {
+        let db = try ScratchDatabase()
+        try db.recorder().logInstallRequest(["event": "install", "name": "Firefox", "version": "1.0"])
+        #expect(try db.installRequestRowCount() == 1)
+    }
+
+    /// Test that a missing name throws ApplicationUsageError/
+    @Test func logInstallRequestWithoutNameThrows() throws {
+        let db = try ScratchDatabase()
+        #expect(throws: ApplicationUsageError.self) {
+            try db.recorder().logInstallRequest(["event": "install"])
+        }
+    }
+}
+
+struct applicationUsageRecoveryTests {
+    /// Test that the database is rebuilt, the new write lands, integrity_check passes, and some but not all of the old rows survive
+    @Test func damagedDataIsRebuiltAndWriteSucceeds() throws {
+        // The assertions are loose on purpose. They check more than 1 and fewer than 501 rows, not an
+        // exact count. The count depends on SQLite's page layout and could change
+        // between versions.
+
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 500)
+        try db.damageData()
+        #expect(try db.isIntact() == false)
+
+        try db.recorder().logApplicationUsage(
+            event: "quit",
+            appData: ["bundle_id": "com.example.new", "version": "1.0", "path": "/Applications/New.app"]
+        )
+
+        #expect(try db.isIntact())
+        // the new record was written to the rebuilt database
+        #expect(try db.scalar("SELECT COUNT(*) FROM application_usage WHERE bundle_id = 'com.example.new'") == 1)
+        // the first pages survived, so some of the old rows did too
+        let rowCount = try db.usageRowCount()
+        #expect(rowCount > 1)
+        #expect(rowCount < 501)
+    }
+
+    /// Test that the .corrupt backup exists after a recovery/rebuild
+    @Test func damagedDatabaseIsSavedBeforeRebuilding() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 500)
+        try db.damageData()
+        try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        #expect(FileManager.default.fileExists(atPath: db.backupPath))
+    }
+
+    /// Not a database: the file is replaced, the write succeeds, and a backup is kept.
+    @Test func fileThatIsNotADatabaseIsReplaced() throws {
+        let db = try ScratchDatabase()
+        try db.replaceWithGarbage()
+        try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        #expect(try db.isIntact())
+        #expect(try db.installRequestRowCount() == 1)
+        #expect(FileManager.default.fileExists(atPath: db.backupPath))
+    }
+
+    /// File permissions are preserved on a rebuilt DB
+    @Test func rebuiltDatabaseKeepsFilePermissions() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 500)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: db.path)
+        try db.damageData()
+        try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        let attributes = try FileManager.default.attributesOfItem(atPath: db.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o640)
+    }
+
+    @Test func rebuildLeavesNoTemporaryFiles() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 500)
+        try db.damageData()
+        try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: db.directory).sorted()
+        #expect(files == ["application_usage.sqlite", "application_usage.sqlite.corrupt"])
+    }
+
+    @Test func healthyDatabaseIsNotRebuilt() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 20)
+        try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        #expect(try db.usageRowCount() == 20)
+        #expect(FileManager.default.fileExists(atPath: db.backupPath) == false)
+    }
+
+    /// root can write to a read-only file, so this can't fail as root
+    @Test(.enabled(if: getuid() != 0))
+    func writeFailureOnHealthyDatabaseThrowsWithoutRebuilding() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 20)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: db.path)
+        #expect(throws: ApplicationUsageError.self) {
+            try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
+        }
+        #expect(FileManager.default.fileExists(atPath: db.backupPath) == false)
+        #expect(try db.usageRowCount() == 20)
+    }
+}
