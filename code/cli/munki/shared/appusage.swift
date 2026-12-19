@@ -28,6 +28,68 @@ func appUsageDBPath() -> String {
 
 class ApplicationUsageError: MunkiError {}
 
+/// Longest values (in UTF-8 bytes) we'll accept for each field of a request, so a
+/// client can't make us store arbitrarily large records.
+let APPUSAGE_MAX_EVENT_LENGTH = 32
+let APPUSAGE_MAX_NAME_LENGTH = 256 // bundle_id and item name
+let APPUSAGE_MAX_VERSION_LENGTH = 128
+let APPUSAGE_MAX_PATH_LENGTH = 1024
+
+/// Returns the first field in `values` that is longer than its limit, if any
+private func firstOverlongField(_ values: [String: String], limits: [String: Int]) -> String? {
+    for (field, limit) in limits.sorted(by: { $0.key < $1.key }) {
+        if let value = values[field], value.utf8.count > limit {
+            return field
+        }
+    }
+    return nil
+}
+
+/// Checks that a request to appusaged has the keys and value types the recorder needs,
+/// and that no field is unreasonably long.
+/// Returns nil if the request is valid, or a description of the problem.
+func appUsageRequestError(_ request: PlistDict) -> String? {
+    guard let event = request["event"] as? String, !event.isEmpty else {
+        return "Missing or empty 'event'"
+    }
+    if event.utf8.count > APPUSAGE_MAX_EVENT_LENGTH {
+        return "'event' is too long"
+    }
+    if ["install", "remove"].contains(event) {
+        // install/removal requests are a flat dict of strings
+        guard let installRequest = request as? [String: String] else {
+            return "Install/removal request contains non-string values"
+        }
+        guard let name = installRequest["name"], !name.isEmpty else {
+            return "Missing or empty 'name'"
+        }
+        if let field = firstOverlongField(
+            installRequest, limits: ["name": APPUSAGE_MAX_NAME_LENGTH, "version": APPUSAGE_MAX_VERSION_LENGTH]
+        ) {
+            return "'\(field)' is too long"
+        }
+    } else {
+        // usage events carry an app_dict of strings; bundle_id is required
+        guard let appData = request["app_dict"] as? [String: String] else {
+            return "Missing or malformed 'app_dict'"
+        }
+        guard let bundleID = appData["bundle_id"], !bundleID.isEmpty else {
+            return "Missing or empty 'bundle_id' in 'app_dict'"
+        }
+        if let field = firstOverlongField(
+            appData,
+            limits: [
+                "bundle_id": APPUSAGE_MAX_NAME_LENGTH,
+                "version": APPUSAGE_MAX_VERSION_LENGTH,
+                "path": APPUSAGE_MAX_PATH_LENGTH,
+            ]
+        ) {
+            return "'\(field)' in 'app_dict' is too long"
+        }
+    }
+    return nil
+}
+
 /// Tracks application launches, activations, and quits.
 /// Also tracks Munki selfservice install and removal requests.
 class ApplicationUsageRecorder {

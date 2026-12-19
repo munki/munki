@@ -176,28 +176,12 @@ class AppUsageServerRequestHandler {
         }
     }
 
-    /// Checks that a request has the keys and value types the recorder needs.
+    /// Checks that a request has the keys and value types the recorder needs,
+    /// and that no field is unreasonably long.
     /// Returns (true, "") if valid, or (false, reason) if not.
     func verifyRequestSyntax(_ request: PlistDict) -> (Bool, String) {
-        guard let event = request["event"] as? String, !event.isEmpty else {
-            return (false, "Missing or empty 'event'")
-        }
-        if ["install", "remove"].contains(event) {
-            // install/removal requests are a flat dict of strings
-            guard let installRequest = request as? [String: String] else {
-                return (false, "Install/removal request contains non-string values")
-            }
-            guard let name = installRequest["name"], !name.isEmpty else {
-                return (false, "Missing or empty 'name'")
-            }
-        } else {
-            // usage events carry an app_dict of strings; bundle_id is required
-            guard let appData = request["app_dict"] as? [String: String] else {
-                return (false, "Missing or malformed 'app_dict'")
-            }
-            guard let bundleID = appData["bundle_id"], !bundleID.isEmpty else {
-                return (false, "Missing or empty 'bundle_id' in 'app_dict'")
-            }
+        if let problem = appUsageRequestError(request) {
+            return (false, problem)
         }
         return (true, "")
     }

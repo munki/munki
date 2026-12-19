@@ -284,3 +284,104 @@ struct applicationUsageLockingTests {
         #expect(FileManager.default.fileExists(atPath: db.backupPath) == false)
     }
 }
+
+struct appUsageRequestErrorTests {
+    let usageRequest: PlistDict = [
+        "event": "launch",
+        "app_dict": ["bundle_id": "com.example.app", "version": "1.0", "path": "/Applications/App.app"],
+    ]
+    let installRequest: PlistDict = ["event": "install", "name": "Firefox", "version": "1.0"]
+
+    @Test func validUsageRequestHasNoError() {
+        #expect(appUsageRequestError(usageRequest) == nil)
+    }
+
+    @Test func validInstallRequestHasNoError() {
+        #expect(appUsageRequestError(installRequest) == nil)
+    }
+
+    @Test func installRequestWithoutVersionHasNoError() {
+        #expect(appUsageRequestError(["event": "remove", "name": "Firefox"]) == nil)
+    }
+
+    @Test func missingEventIsAnError() {
+        #expect(appUsageRequestError(["app_dict": ["bundle_id": "com.example.app"]]) != nil)
+    }
+
+    @Test func emptyEventIsAnError() {
+        #expect(appUsageRequestError(["event": "", "name": "Firefox"]) != nil)
+    }
+
+    @Test func nonStringEventIsAnError() {
+        #expect(appUsageRequestError(["event": 1, "name": "Firefox"]) != nil)
+    }
+
+    @Test func usageRequestWithoutAppDictIsAnError() {
+        #expect(appUsageRequestError(["event": "launch"]) != nil)
+    }
+
+    @Test func usageRequestWithoutBundleIDIsAnError() {
+        #expect(appUsageRequestError(["event": "launch", "app_dict": ["path": "/Applications/App.app"]]) != nil)
+    }
+
+    @Test func usageRequestWithNonStringAppDictValueIsAnError() {
+        #expect(appUsageRequestError(["event": "launch", "app_dict": ["bundle_id": 5]]) != nil)
+    }
+
+    @Test func installRequestWithoutNameIsAnError() {
+        #expect(appUsageRequestError(["event": "install", "version": "1.0"]) != nil)
+    }
+
+    @Test func installRequestWithNonStringValueIsAnError() {
+        #expect(appUsageRequestError(["event": "install", "name": "Firefox", "version": 1]) != nil)
+    }
+
+    @Test func overlongEventIsAnError() {
+        var request = usageRequest
+        request["event"] = String(repeating: "x", count: APPUSAGE_MAX_EVENT_LENGTH + 1)
+        #expect(appUsageRequestError(request) != nil)
+    }
+
+    @Test func overlongBundleIDIsAnError() {
+        var request = usageRequest
+        request["app_dict"] = ["bundle_id": String(repeating: "x", count: APPUSAGE_MAX_NAME_LENGTH + 1)]
+        #expect(appUsageRequestError(request)?.contains("bundle_id") == true)
+    }
+
+    @Test func overlongPathIsAnError() {
+        var request = usageRequest
+        request["app_dict"] = ["bundle_id": "com.example.app", "path": String(repeating: "x", count: APPUSAGE_MAX_PATH_LENGTH + 1)]
+        #expect(appUsageRequestError(request)?.contains("path") == true)
+    }
+
+    @Test func overlongInstallNameIsAnError() {
+        var request = installRequest
+        request["name"] = String(repeating: "x", count: APPUSAGE_MAX_NAME_LENGTH + 1)
+        #expect(appUsageRequestError(request)?.contains("name") == true)
+    }
+
+    @Test func overlongInstallVersionIsAnError() {
+        var request = installRequest
+        request["version"] = String(repeating: "x", count: APPUSAGE_MAX_VERSION_LENGTH + 1)
+        #expect(appUsageRequestError(request)?.contains("version") == true)
+    }
+
+    @Test func fieldsAtTheLimitAreAccepted() {
+        let request: PlistDict = [
+            "event": String(repeating: "e", count: APPUSAGE_MAX_EVENT_LENGTH),
+            "app_dict": [
+                "bundle_id": String(repeating: "b", count: APPUSAGE_MAX_NAME_LENGTH),
+                "version": String(repeating: "v", count: APPUSAGE_MAX_VERSION_LENGTH),
+                "path": String(repeating: "p", count: APPUSAGE_MAX_PATH_LENGTH),
+            ],
+        ]
+        #expect(appUsageRequestError(request) == nil)
+    }
+
+    @Test func limitsCountBytesNotCharacters() {
+        // each emoji is 4 bytes of UTF-8, so this is 65 characters but 260 bytes
+        var request = usageRequest
+        request["app_dict"] = ["bundle_id": String(repeating: "😀", count: 65)]
+        #expect(appUsageRequestError(request) != nil)
+    }
+}
