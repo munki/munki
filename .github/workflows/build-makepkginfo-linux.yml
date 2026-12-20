@@ -1,0 +1,49 @@
+name: Build makepkginfo (Linux)
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container: swift:6.3.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build makecatalogs and makepkginfo
+        working-directory: code/cli/munki
+        run: |
+          MUNKI_TOOL=makecatalogs swift build -c release
+          MUNKI_TOOL=makepkginfo swift build -c release
+
+      - name: makepkginfo -f describes an app
+        working-directory: code/cli/munki
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/T.app/Contents"
+          cat > "$RUNNER_TEMP/T.app/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>T</string>
+            <key>CFBundleShortVersionString</key><string>1.2</string>
+            <key>CFBundleIdentifier</key><string>com.example.t</string>
+          </dict></plist>
+          EOF
+          out=$(.build/release/makepkginfo -f "$RUNNER_TEMP/T.app")
+          echo "$out"
+          echo "$out" | grep -q '<key>installs</key>'
+          echo "$out" | grep -q '<string>com.example.t</string>'
+          echo "$out" | grep -q '<string>1.2</string>'
+
+      - name: A .dmg fails with a clear error, not a crash
+        working-directory: code/cli/munki
+        run: |
+          head -c 4096 /dev/urandom > "$RUNNER_TEMP/fake.dmg"
+          set +e
+          out=$(.build/release/makepkginfo "$RUNNER_TEMP/fake.dmg" 2>&1)
+          code=$?
+          set -e
+          echo "exit $code"; echo "$out"
+          [ "$code" -eq 255 ]
+          echo "$out" | grep -q 'does not exist on this system'

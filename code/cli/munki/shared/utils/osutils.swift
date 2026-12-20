@@ -18,12 +18,14 @@
 //  limitations under the License.
 
 import Foundation
+#if os(macOS)
 import IOKit
 import SystemConfiguration
+#endif
 
 /// Returns the macOS version
 func getOSVersion(onlyMajorMinor: Bool = true) -> String {
-    let version = ProcessInfo().operatingSystemVersion
+    let version = ProcessInfo.processInfo.operatingSystemVersion
 
     if version.patchVersion == 0 || onlyMajorMinor {
         return "\(version.majorVersion).\(version.minorVersion)"
@@ -32,6 +34,7 @@ func getOSVersion(onlyMajorMinor: Bool = true) -> String {
     }
 }
 
+#if os(macOS)
 /// Returns console user (the current GUI user)
 func getConsoleUser() -> String {
     return SCDynamicStoreCopyConsoleUser(nil, nil, nil) as? String ?? ""
@@ -88,3 +91,4 @@ func networkUp() -> Bool {
 func detectNetworkHardware() {
     _ = runCLI("/usr/sbin/networksetup", arguments: ["-detectnewhardware"])
 }
+#endif // os(macOS)
