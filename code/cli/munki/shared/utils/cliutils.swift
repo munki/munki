@@ -57,6 +57,10 @@ struct CLIResults {
     var error: String = "" // process stderr
     var timedOut: Bool = false
     var failureDetail: String = "" // error text from this code
+    /// false if we stopped waiting before both stdout and stderr reached end-of-file, which
+    /// can happen if the process left something running that still holds the pipes open.
+    /// Whatever was written after that point is missing from `output` and `error`.
+    var outputComplete: Bool = true
 }
 
 /// A class to run processes synchronously
@@ -160,6 +164,7 @@ class ProcessRunner {
         {
             // wait no more than 1 second for stdout and stderr to close
             if get_uptime() >= timestamp + Double(1.0) {
+                results.outputComplete = false
                 break
             }
             // loop until stdout and stderr pipes close
@@ -211,6 +216,7 @@ class ProcessRunner {
         {
             // wait no more than 1 second for stdout and stderr to close
             if get_uptime() >= timestamp + Double(1.0) {
+                results.outputComplete = false
                 break
             }
             // loop until stdout and stderr pipes close
@@ -316,6 +322,7 @@ func runCLI(_ tool: String,
     {
         // wait no more than 1 second for stdout and stderr to close
         if get_uptime() >= timestamp + Double(1.0) {
+            results.outputComplete = false
             break
         }
         // loop until stdout and stderr pipes close
@@ -474,6 +481,7 @@ class AsyncProcessRunner {
         {
             // wait no more than 1 second for stdout and stderr to close
             if get_uptime() >= timestamp + Double(1.0) {
+                results.outputComplete = false
                 break
             }
             // loop until stdout and stderr pipes close
@@ -529,6 +537,7 @@ class AsyncProcessRunner {
         {
             // wait no more than 1 second for stdout and stderr to close
             if get_uptime() >= timestamp + Double(1.0) {
+                results.outputComplete = false
                 break
             }
             // loop until stdout and stderr pipes close
