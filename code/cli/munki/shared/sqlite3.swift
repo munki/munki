@@ -90,7 +90,17 @@ class SQL3Statement {
     }
 
     func bindText(_ text: String, position: Int32) throws {
-        let resultcode = sqlite3_bind_text(statement, position, text, -1, SQLITE_TRANSIENT)
+        // pass the length in bytes: with -1 SQLite stops at the first NUL, silently
+        // truncating a string that contains one. withCString (unlike the implicit
+        // conversion to a C string) gives a valid pointer even for an empty string,
+        // which we need so it's bound as '' and not NULL.
+        let length = text.utf8.count
+        guard length <= Int(Int32.max) else {
+            throw SQL3Error("Could not bind text to statement: text is too long")
+        }
+        let resultcode = text.withCString {
+            sqlite3_bind_text(statement, position, $0, Int32(length), SQLITE_TRANSIENT)
+        }
         if resultcode != SQLITE_OK {
             throw SQL3Error("Could not bind text to statement: \(conn.errorMessage())", code: resultcode)
         }
@@ -129,8 +139,11 @@ class SQL3Statement {
     }
 
     func text(column: Int32) -> String {
-        if let cString = sqlite3_column_text(statement, column) {
-            return String(cString: cString)
+        // use the byte count so text containing a NUL isn't cut short.
+        // (sqlite3_column_bytes must be called after sqlite3_column_text)
+        if let bytes = sqlite3_column_text(statement, column) {
+            let count = Int(sqlite3_column_bytes(statement, column))
+            return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
         } else {
             return ""
         }

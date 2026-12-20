@@ -254,3 +254,52 @@ struct sqlite3StatementTests {
     }
 }
 
+struct sqlite3TextBindingTests {
+    /// Stores `value` in a fresh table using bindText and reads it back with text(column:)
+    private func roundTrip(_ value: String) throws -> (stored: String, isNull: Bool) {
+        let directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("sqlite3Tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection((directory as NSString).appendingPathComponent("test.sqlite"))
+        defer { try? conn.close() }
+        try conn.execute("CREATE TABLE items (name TEXT)")
+        let insert = try SQL3Statement(connection: conn, SQLString: "INSERT INTO items VALUES (?)")
+        try insert.bindText(value, position: 1)
+        #expect(insert.step() == SQL3Status.done)
+
+        let select = try SQL3Statement(connection: conn, SQLString: "SELECT name, name IS NULL FROM items")
+        #expect(select.step() == SQL3Status.row)
+        return (select.text(column: 0), select.int64(column: 1) == 1)
+    }
+
+    @Test func plainTextRoundTrips() throws {
+        let result = try roundTrip("com.example.app")
+        #expect(result.stored == "com.example.app")
+        #expect(result.isNull == false)
+    }
+
+    @Test func emptyTextIsStoredAsEmptyNotNull() throws {
+        let result = try roundTrip("")
+        #expect(result.stored == "")
+        #expect(result.isNull == false)
+    }
+
+    @Test func unicodeTextRoundTrips() throws {
+        let value = "Café – 日本語 😀"
+        #expect(try roundTrip(value).stored == value)
+    }
+
+    @Test func textContainingNULIsNotTruncated() throws {
+        let value = "before\0after"
+        let result = try roundTrip(value)
+        #expect(result.stored == value)
+        #expect(result.stored.utf8.count == 12)
+    }
+
+    @Test func longTextRoundTrips() throws {
+        let value = String(repeating: "abcdefghij", count: 10000)
+        #expect(try roundTrip(value).stored == value)
+    }
+}
+
