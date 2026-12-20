@@ -78,6 +78,9 @@ class SQL3Statement {
         try? finalize()
     }
 
+    /// Prepares a single SQL statement.
+    /// Only the first statement in `str` is compiled; anything after the first semicolon is
+    /// silently ignored. To run several statements, use SQL3Connection.execute() instead.
     func prepare(_ str: String) throws {
         // if this statement was already prepared, release the old one instead of leaking it.
         // Any error finalize reports belongs to the old statement's last step, not to this call.
