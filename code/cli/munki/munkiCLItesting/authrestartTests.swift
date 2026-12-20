@@ -277,3 +277,173 @@ struct describeUnusableRequestTests {
     }
 }
 
+struct authRestartRequestErrorTests {
+    // MARK: valid requests
+
+    @Test func tasksThatNeedNoFieldsAreValidAlone() {
+        for task in ["restart", "verify_can_attempt_auth_restart", "verify_recovery_key_present", "verify_filevault"] {
+            #expect(authRestartRequestError(["task": task]) == nil, "task \(task)")
+        }
+    }
+
+    @Test func everyKnownTaskIsListed() {
+        #expect(AUTHRESTART_TASKS.count == 7)
+        #expect(AUTHRESTART_TASKS.contains("store_password"))
+        #expect(AUTHRESTART_TASKS.contains("delayed_authrestart"))
+    }
+
+    @Test func extraFieldsAreIgnored() {
+        #expect(authRestartRequestError(["task": "restart", "whatever": 5]) == nil)
+    }
+
+    // MARK: task
+
+    @Test func aMissingTaskIsAnError() {
+        #expect(authRestartRequestError([:]) != nil)
+    }
+
+    @Test func anEmptyTaskIsAnError() {
+        #expect(authRestartRequestError(["task": ""]) != nil)
+    }
+
+    @Test func aTaskThatIsNotAStringIsAnError() {
+        #expect(authRestartRequestError(["task": 5]) != nil)
+        #expect(authRestartRequestError(["task": ["restart"]]) != nil)
+    }
+
+    @Test func anUnknownTaskIsAnErrorThatNamesIt() {
+        #expect(authRestartRequestError(["task": "format_disk"]) == "Unknown task: format_disk")
+    }
+
+    @Test func anUnknownTaskThatDoesNotLookLikeAnIdentifierIsNotRepeated() {
+        let tasks = [
+            String(repeating: "x", count: 500),
+            "has spaces",
+            "line\nbreak",
+            "FORGED\nLOG LINE",
+            "punctuation!",
+            "ünïcode",
+        ]
+        for task in tasks {
+            #expect(authRestartRequestError(["task": task]) == "Unknown task", "task \(task.debugDescription)")
+        }
+    }
+
+    // MARK: store_password
+
+    @Test func storePasswordNeedsAPassword() {
+        #expect(authRestartRequestError(["task": "store_password"]) == "Missing 'password'")
+    }
+
+    @Test func storePasswordWithAPasswordAndNoUsernameIsValid() {
+        #expect(authRestartRequestError(["task": "store_password", "password": "secret"]) == nil)
+    }
+
+    @Test func storePasswordWithAPasswordAndUsernameIsValid() {
+        #expect(authRestartRequestError(["task": "store_password", "password": "secret", "username": "jsmith"]) == nil)
+    }
+
+    @Test func storePasswordAcceptsAnEmptyPasswordAsItAlwaysHas() {
+        #expect(authRestartRequestError(["task": "store_password", "password": ""]) == nil)
+    }
+
+    @Test func storePasswordRejectsAPasswordThatIsNotAString() {
+        #expect(authRestartRequestError(["task": "store_password", "password": 12345]) == "'password' must be a string")
+    }
+
+    // a username of the wrong type used to be treated as no username at all
+    @Test func storePasswordRejectsAUsernameThatIsNotAString() {
+        let request: PlistDict = ["task": "store_password", "password": "secret", "username": 42]
+        #expect(authRestartRequestError(request) == "'username' must be a string")
+    }
+
+    @Test func storePasswordRejectsAnOverlongUsername() {
+        let request: PlistDict = [
+            "task": "store_password", "password": "secret",
+            "username": String(repeating: "u", count: AUTHRESTART_MAX_USERNAME_LENGTH + 1),
+        ]
+        #expect(authRestartRequestError(request) == "'username' is too long")
+    }
+
+    @Test func storePasswordRejectsAnOverlongPassword() {
+        let request: PlistDict = [
+            "task": "store_password",
+            "password": String(repeating: "p", count: AUTHRESTART_MAX_PASSWORD_LENGTH + 1),
+        ]
+        #expect(authRestartRequestError(request) == "'password' is too long")
+    }
+
+    @Test func fieldsExactlyAtTheLimitAreAccepted() {
+        let request: PlistDict = [
+            "task": "store_password",
+            "password": String(repeating: "p", count: AUTHRESTART_MAX_PASSWORD_LENGTH),
+            "username": String(repeating: "u", count: AUTHRESTART_MAX_USERNAME_LENGTH),
+        ]
+        #expect(authRestartRequestError(request) == nil)
+    }
+
+    @Test func limitsCountBytesNotCharacters() {
+        // 300 emoji is 300 characters but 1200 bytes
+        let request: PlistDict = ["task": "store_password", "password": String(repeating: "😀", count: 300)]
+        #expect(authRestartRequestError(request) == "'password' is too long")
+    }
+
+    @Test func errorMessagesNeverRepeatThePassword() {
+        let secret = "Zq7vKm9RwXt4Hc2"
+        let requests: [PlistDict] = [
+            ["task": "store_password", "password": secret, "username": 42],
+            ["task": "store_password", "password": secret + String(repeating: "x", count: 2000)],
+            ["task": "store_password", "password": secret, "username": String(repeating: "u", count: 300)],
+            ["task": "has a password: \(secret)"],
+        ]
+        for request in requests {
+            let message = authRestartRequestError(request) ?? ""
+            #expect(!message.isEmpty)
+            #expect(!message.contains("Zq7v"))
+            #expect(!message.contains("Hc2"))
+        }
+    }
+
+    // MARK: verify_user
+
+    @Test func verifyUserNeedsAUsername() {
+        #expect(authRestartRequestError(["task": "verify_user"]) == "Missing 'username'")
+    }
+
+    @Test func verifyUserRejectsAnEmptyUsername() {
+        #expect(authRestartRequestError(["task": "verify_user", "username": ""]) == "Empty 'username'")
+    }
+
+    @Test func verifyUserRejectsAUsernameThatIsNotAString() {
+        #expect(authRestartRequestError(["task": "verify_user", "username": 5]) == "'username' must be a string")
+    }
+
+    @Test func verifyUserWithAUsernameIsValid() {
+        #expect(authRestartRequestError(["task": "verify_user", "username": "jsmith"]) == nil)
+    }
+
+    // MARK: delayed_authrestart
+
+    @Test func delayedAuthRestartWithNoDelayIsValid() {
+        #expect(authRestartRequestError(["task": "delayed_authrestart"]) == nil)
+    }
+
+    @Test func delayedAuthRestartAcceptsMinusOneAndPositiveDelays() {
+        #expect(authRestartRequestError(["task": "delayed_authrestart", "delayminutes": -1]) == nil)
+        #expect(authRestartRequestError(["task": "delayed_authrestart", "delayminutes": 30]) == nil)
+    }
+
+    // a delay of the wrong type used to turn into -1, which means wait indefinitely
+    @Test func delayedAuthRestartRejectsADelayThatIsNotAnInteger() {
+        #expect(authRestartRequestError(["task": "delayed_authrestart", "delayminutes": "30"]) == "'delayminutes' must be an integer")
+    }
+
+    @Test func delayedAuthRestartRejectsADelayBelowMinusOne() {
+        #expect(authRestartRequestError(["task": "delayed_authrestart", "delayminutes": -2]) == "'delayminutes' must be -1 or more")
+    }
+
+    @Test func otherTasksDoNotCareAboutDelayminutes() {
+        #expect(authRestartRequestError(["task": "restart", "delayminutes": "soon"]) == nil)
+    }
+}
+

@@ -260,12 +260,14 @@ class AuthRestartRequestHandler {
         }
     }
 
-    func verifyRequestSyntax(_ request: Any) -> (Bool, String) {
-        if request is PlistDict {
-            return (true, "")
+    /// Checks that the request has the fields its task needs, with the right types.
+    /// Returns (true, "") if valid, or (false, reason) if not. The reason never includes
+    /// any of the request's values, since it could contain a password.
+    func verifyRequestSyntax(_ request: PlistDict) -> (Bool, String) {
+        if let problem = authRestartRequestError(request) {
+            return (false, problem)
         }
-        // (not logging the request itself; it could contain a password)
-        return (false, "Request is not a plist dictionary")
+        return (true, "")
     }
 
     /// returns uid and gid of peer (client)
@@ -363,20 +365,23 @@ func main() async -> Int32 {
     // check to see if we're root
     if NSUserName() != "root" {
         printStderr("You must run this as root!")
+        // sleep to make launchd happy
         usleep(1_000_000 * 10)
-        return -1
+        return 1
     }
 
     if !verifyExecutableOwnershipAndPermissions() {
+        // sleep to make launchd happy
         usleep(1_000_000 * 10)
-        return -1
+        return 1
     }
 
     // get socket file descriptor from launchd
     guard let socketFD = try? getSocketFd(APPNAME) else {
         munkiLog("Could not get socket descriptor from launchd", logFile: LOGFILENAME)
+        // sleep to make launchd happy
         usleep(1_000_000 * 10)
-        return -1
+        return 1
     }
 
     let daemon = AuthRestartServer(fd: socketFD, debug: DEBUG)
@@ -385,7 +390,7 @@ func main() async -> Int32 {
         try await daemon.run(withTimeout: 10)
     } catch {
         daemon.logError("\(APPNAME) failed: \(error)")
-        return -1
+        return 1
     }
     return 0
 }

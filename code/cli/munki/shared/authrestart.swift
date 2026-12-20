@@ -117,6 +117,77 @@ func reasonToRefuseStoringPassword(
     return nil
 }
 
+/// The tasks authrestartd knows how to do
+let AUTHRESTART_TASKS: Set<String> = [
+    "restart",
+    "delayed_authrestart",
+    "store_password",
+    "verify_can_attempt_auth_restart",
+    "verify_recovery_key_present",
+    "verify_user",
+    "verify_filevault",
+]
+
+/// Longest values (in UTF-8 bytes) we'll accept for these fields of a request
+let AUTHRESTART_MAX_USERNAME_LENGTH = 256
+let AUTHRESTART_MAX_PASSWORD_LENGTH = 1024
+
+/// Checks that a request to authrestartd has the fields its task needs, with the right types.
+/// Returns nil if the request is fine, or a message to send back to the client.
+/// The messages name fields and don't repeat values, because a request can contain a password.
+/// The one exception is an unknown task name, which is shown if it looks like an identifier.
+func authRestartRequestError(_ request: PlistDict) -> String? {
+    guard let task = request["task"] as? String, !task.isEmpty else {
+        return "Missing or empty 'task'"
+    }
+    guard AUTHRESTART_TASKS.contains(task) else {
+        // task names are short identifiers; anything else isn't worth repeating back
+        let looksLikeAnIdentifier = task.utf8.count <= 40
+            && task.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || ("0" ... "9").contains(Character($0)) || $0 == "_") }
+        return looksLikeAnIdentifier ? "Unknown task: \(task)" : "Unknown task"
+    }
+
+    /// Checks a string field; returns a message if it's the wrong type, too long, or (when required) empty
+    func problemWithString(_ key: String, required: Bool, maxLength: Int, allowEmpty: Bool = false) -> String? {
+        guard let value = request[key] else {
+            return required ? "Missing '\(key)'" : nil
+        }
+        guard let string = value as? String else {
+            return "'\(key)' must be a string"
+        }
+        if string.isEmpty, required, !allowEmpty {
+            return "Empty '\(key)'"
+        }
+        if string.utf8.count > maxLength {
+            return "'\(key)' is too long"
+        }
+        return nil
+    }
+
+    switch task {
+    case "store_password":
+        // an empty password is accepted (and is useless); it has always been
+        return problemWithString("password", required: true, maxLength: AUTHRESTART_MAX_PASSWORD_LENGTH, allowEmpty: true)
+            ?? problemWithString("username", required: false, maxLength: AUTHRESTART_MAX_USERNAME_LENGTH)
+    case "verify_user":
+        return problemWithString("username", required: true, maxLength: AUTHRESTART_MAX_USERNAME_LENGTH)
+    case "delayed_authrestart":
+        // -1 means wait for the next restart; anything below that means nothing to fdesetup
+        if let delay = request["delayminutes"] {
+            guard let minutes = delay as? Int else {
+                return "'delayminutes' must be an integer"
+            }
+            if minutes < -1 {
+                return "'delayminutes' must be -1 or more"
+            }
+        }
+        return nil
+    default:
+        // the other tasks don't use any fields
+        return nil
+    }
+}
+
 /// Returns the strings captured by group 1 of every match of `pattern` in `text`
 private func capturedStrings(matching pattern: String, in text: String) -> [String] {
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
