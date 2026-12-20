@@ -181,17 +181,21 @@ func insertFileInfoIntoPkgDB(
         var pathKey = Int64(0)
         try pathsQuery.reset()
         try pathsQuery.bindText(path, position: 1)
-        // if we get a result of SQLITE_ROW, we found it
-        if pathsQuery.step() == SQL3Status.row {
+        let lookupResult = pathsQuery.step()
+        if lookupResult == SQL3Status.row {
+            // we found it
             pathKey = pathsQuery.int64(column: 0)
-        } else {
-            // need to insert the path
+        } else if lookupResult == SQL3Status.done {
+            // not there; need to insert the path
             try pathsInsert.reset()
             try pathsInsert.bindText(path, position: 1)
             if pathsInsert.step() != SQL3Status.done {
                 throw MunkiError("Could not insert path data into db: \(connection.errorMessage())")
             }
             pathKey = connection.lastrowid()
+        } else {
+            // a failed lookup is not the same as "not found"
+            throw MunkiError("Could not look up path in db: \(connection.errorMessage())")
         }
         // now insert into pkgs_paths table
         try pkgsPathsInsert.reset()

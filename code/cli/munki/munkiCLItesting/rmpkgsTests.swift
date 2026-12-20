@@ -167,6 +167,26 @@ struct receiptDatabaseTests {
         #expect(try db.count("SELECT COUNT(*) FROM paths") == 2)
     }
 
+    @Test func failedPathLookupIsAnErrorAndLeavesNoPartialPackage() throws {
+        let db = try ScratchReceiptDB()
+        // replace the paths table with a view whose lookups fail when they run, and a trigger
+        // that makes inserts into it appear to succeed
+        let conn = try SQL3Connection(db.path)
+        try conn.execute("DROP TABLE paths")
+        // (the failing expression is in the path column because that's the one the lookup compares)
+        try conn.execute("CREATE VIEW paths AS SELECT 1 AS path_key, abs(-9223372036854775808) AS path")
+        try conn.execute("CREATE TRIGGER paths_insert INSTEAD OF INSERT ON paths BEGIN SELECT 1; END")
+        try conn.close()
+
+        // if a failed lookup were treated as "not found", this would quietly succeed
+        #expect(throws: MunkiError.self) {
+            try db.add("com.example.pkgA", files: ["a1", "a2"])
+        }
+        // the package row that was inserted first was rolled back
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 0)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 0)
+    }
+
     @Test func pathListedByTwoPackagesIsStoredOnce() throws {
         let db = try ScratchReceiptDB()
         try db.add("com.example.pkgA", files: ["opt", "opt/a"])
