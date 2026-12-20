@@ -356,4 +356,3 @@ struct sqlite3ClosedConnectionTests {
         }
     }
 }
-

@@ -237,6 +237,10 @@
 		C0A9B0012FE000010000A012 /* sqlite3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A011 /* sqlite3Tests.swift */; };
 		C0A9B0012FE000010000A022 /* rmpkgsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A021 /* rmpkgsTests.swift */; };
 		C0A9B0012FE000010000A023 /* rmpkgs.swift in Sources */ = {isa = PBXBuildFile; fileRef = C043ED222C483EEE0047C025 /* rmpkgs.swift */; };
+		C0A9B0012FE000010000A033 /* authrestartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A032 /* authrestartTests.swift */; };
+		C0A9B0012FE000010000A031 /* authrestart.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B7FA002D288C2700CC14F0 /* authrestart.swift */; };
+		C0A9B0012FE000010000A043 /* socketTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A042 /* socketTests.swift */; };
+		C0A9B0012FE000010000A044 /* common.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D9C2812C5EA2A00019A067 /* common.swift */; };
 		C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */; };
 		C0684DCB2DB3F0780091E774 /* SignalHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C213C2C88CACE0023E9D9 /* SignalHandler.swift */; };
 		C0684DCC2DB3F0A00091E774 /* UNIXProcessInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C21392C88CA1F0023E9D9 /* UNIXProcessInfo.swift */; };
@@ -869,6 +873,8 @@
 		C0A9B0012FE000010000A001 /* appusageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = appusageTests.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A011 /* sqlite3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = sqlite3Tests.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A021 /* rmpkgsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = rmpkgsTests.swift; sourceTree = "<group>"; };
+		C0A9B0012FE000010000A032 /* authrestartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = authrestartTests.swift; sourceTree = "<group>"; };
+		C0A9B0012FE000010000A042 /* socketTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = socketTests.swift; sourceTree = "<group>"; };
 		C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = dictutilsTests.swift; sourceTree = "<group>"; };
 		C0684DD12DBFDBD20091E774 /* precache_agent */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = precache_agent; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0684E2D2DC040450091E774 /* installhelper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = installhelper; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1527,6 +1533,8 @@
 				C0A9B0012FE000010000A001 /* appusageTests.swift */,
 				C0A9B0012FE000010000A011 /* sqlite3Tests.swift */,
 				C0A9B0012FE000010000A021 /* rmpkgsTests.swift */,
+				C0A9B0012FE000010000A032 /* authrestartTests.swift */,
+				C0A9B0012FE000010000A042 /* socketTests.swift */,
 				C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */,
 				C05198F630096AAB0037F084 /* dmgutilsTests.swift */,
 			);
@@ -2402,6 +2410,10 @@
 				C0A9B0012FE000010000A012 /* sqlite3Tests.swift in Sources */,
 				C0A9B0012FE000010000A022 /* rmpkgsTests.swift in Sources */,
 				C0A9B0012FE000010000A023 /* rmpkgs.swift in Sources */,
+				C0A9B0012FE000010000A033 /* authrestartTests.swift in Sources */,
+				C0A9B0012FE000010000A031 /* authrestart.swift in Sources */,
+				C0A9B0012FE000010000A043 /* socketTests.swift in Sources */,
+				C0A9B0012FE000010000A044 /* common.swift in Sources */,
 				C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */,
 				C0684E942DC7E3BC0091E774 /* dmgutils.swift in Sources */,
 				C0684E992DC7E5440091E774 /* unusedsoftware.swift in Sources */,

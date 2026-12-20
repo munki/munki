@@ -23,7 +23,9 @@ import Testing
 private final class ScratchDatabase {
     let directory: String
     let path: String
-    var backupPath: String { path + ".corrupt" }
+    var backupPath: String {
+        path + ".corrupt"
+    }
 
     init() throws {
         directory = (NSTemporaryDirectory() as NSString)
@@ -444,4 +446,3 @@ struct applicationUsageQueryTests {
         #expect(try Data(contentsOf: URL(fileURLWithPath: db.path)) == before)
     }
 }
-

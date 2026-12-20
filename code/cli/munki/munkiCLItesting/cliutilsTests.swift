@@ -182,4 +182,3 @@ struct outputCompletenessTests {
         #expect(await runCliAsync("/bin/echo", arguments: ["hello"]).outputComplete)
     }
 }
-

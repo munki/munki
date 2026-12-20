@@ -23,6 +23,8 @@ import Foundation
 private let DEBUG = false
 private let APPNAME = "authrestartd"
 private let LOGFILENAME = "authrestartd.log"
+private let MAX_REQUEST_SIZE = 16384
+private let READ_TIMEOUT = 2 // seconds
 
 class FDEUtilError: MunkiError {}
 
@@ -60,118 +62,134 @@ class FDEUtil {
         guard let task = request["task"] as? String else {
             throw FDEUtilError("Request missing task")
         }
-        if task == "restart" {
-            // Attempt to perform an authrestart, falling back to a regular
-            // restart
-            server.log("Restart request from uid \(uid)")
-            if uid == 0 {
-                server.log("Stored username for authrestart: \(server.storedUsername ?? "<none>")")
-                if server.storedPassword == nil {
-                    server.log("No stored password!")
-                }
-                let password = server.storedPassword ?? ""
-                let username = server.storedUsername ?? ""
-                doAuthorizedOrNormalRestart(username: username, password: password)
-                server.log("Triggered restart")
-                return "RESTARTING"
-            } else {
-                throw FDEUtilError(logAndReturn("Restart request denied: request must come from root"))
-            }
+        switch task {
+        case "restart":
+            return try handleRestart()
+        case "delayed_authrestart":
+            return try handleDelayedAuthRestart()
+        case "store_password":
+            return try handleStorePassword()
+        case "verify_can_attempt_auth_restart":
+            return try handleVerifyCanAttemptAuthRestart()
+        case "verify_recovery_key_present":
+            return try handleVerifyRecoveryKeyPresent()
+        case "verify_user":
+            return try handleVerifyUser()
+        case "verify_filevault":
+            return try handleVerifyFileVault()
+        default:
+            // the task is not one we know how to handle
+            throw FDEUtilError(logAndReturn("Unknown task request: \(sanitizedForLog(task, maxLength: 40))"))
         }
-        if task == "delayed_authrestart" {
-            // set up a delayed authrestart. Defaults to waiting indefinitely,
-            // so the next "normal" restart becomes an authrestart.
-            server.log("Delayed restart request from uid: \(uid)")
-            if uid == 0 {
-                server.log("Stored username for delayed authrestart: \(server.storedUsername ?? "<none>")")
-                let password = server.storedPassword ?? ""
-                let username = server.storedUsername ?? ""
-                let delayMinutes = request["delayminutes"] as? Int ?? -1
-                if performAuthRestart(username: username, password: password, delayMinutes: delayMinutes) {
-                    server.log("Configured delayed auth restart")
-                    return "DONE"
-                } else {
-                    throw FDEUtilError(logAndReturn("Delayed auth restart request failed"))
-                }
-            } else {
-                throw FDEUtilError(logAndReturn("Delayed auth restart request denied: request must come from root"))
-            }
+    }
+
+    /// Attempt to perform an authrestart, falling back to a regular restart
+    func handleRestart() throws -> String {
+        server.log("Restart request from uid \(uid)")
+        guard uid == 0 else {
+            throw FDEUtilError(logAndReturn("Restart request denied: request must come from root"))
         }
-        if task == "store_password" {
-            // store a password for later fdesetup authrestart
-            server.log("Store password request from uid: \(uid)")
-            guard let password = request["password"] as? String else {
-                throw FDEUtilError(logAndReturn("No password in request"))
-            }
-            let username = request["username"] as? String ?? ""
-            server.log("Username in request: \(username)")
-            // don't store the password if the user isn't enabled for FileVault
-            if !username.isEmpty,
-               !canAttemptAuthRestartFor(username)
-            {
-                throw FDEUtilError(logAndReturn("User \(username) can't do FileVault auth restart"))
-            }
-            storePassword(password, username: username)
-            server.log("Password stored.")
+        server.log("Stored username for authrestart: \(server.storedUsername ?? "<none>")")
+        if server.storedPassword == nil {
+            server.log("No stored password!")
+        }
+        let password = server.storedPassword ?? ""
+        let username = server.storedUsername ?? ""
+        doAuthorizedOrNormalRestart(username: username, password: password)
+        server.log("Triggered restart")
+        return "RESTARTING"
+    }
+
+    /// Set up a delayed authrestart. Defaults to waiting indefinitely,
+    /// so the next "normal" restart becomes an authrestart.
+    func handleDelayedAuthRestart() throws -> String {
+        server.log("Delayed restart request from uid: \(uid)")
+        guard uid == 0 else {
+            throw FDEUtilError(logAndReturn("Delayed auth restart request denied: request must come from root"))
+        }
+        server.log("Stored username for delayed authrestart: \(server.storedUsername ?? "<none>")")
+        let password = server.storedPassword ?? ""
+        let username = server.storedUsername ?? ""
+        let delayMinutes = request["delayminutes"] as? Int ?? -1
+        if performAuthRestart(username: username, password: password, delayMinutes: delayMinutes) {
+            server.log("Configured delayed auth restart")
             return "DONE"
         }
+        throw FDEUtilError(logAndReturn("Delayed auth restart request failed"))
+    }
 
-        if task == "verify_can_attempt_auth_restart" {
-            // Check if we have all the required bits to attempt
-            // an auth restart.
-            server.log("Verify ready for auth restart")
-            var havePassword = false
-            if let password = server.storedPassword,
-               !password.isEmpty
-            {
-                havePassword = true
-            }
-            if canAttemptAuthRestart(havePassword: havePassword) {
-                server.log("Ready for auth restart attempt")
-                return "READY"
-            } else {
-                throw FDEUtilError(logAndReturn("Not ready for FileVault auth restart"))
-            }
+    /// Store a password for later fdesetup authrestart
+    func handleStorePassword() throws -> String {
+        // Any local user may do this, and it replaces whatever password was stored before.
+        // That's deliberate: the worst a caller can do is store a wrong password, which
+        // means we can't set up an authorized restart until the right one is stored again.
+        // Requiring the username to match the caller's uid wouldn't prevent that,
+        // because any caller can look up its own username.
+        server.log("Store password request from uid: \(uid)")
+        guard let password = request["password"] as? String else {
+            throw FDEUtilError(logAndReturn("No password in request"))
         }
-
-        if task == "verify_recovery_key_present" {
-            // Check if a plist containing a recovery key or password is
-            // present.
-            server.log("Verify recovery key request")
-            if getAuthRestartKey(quiet: true) != nil {
-                server.log("Valid recovery key plist found")
-                return "PRESENT"
-            }
-            throw FDEUtilError(logAndReturn("No valid recovery key plist"))
+        let username = request["username"] as? String ?? ""
+        server.log("Username in request: \(username)")
+        // don't hold on to a password we couldn't use: this applies whether or not
+        // the request includes a username
+        if let reason = reasonToRefuseStoringPassword(username: username) {
+            throw FDEUtilError(logAndReturn("Not storing password: \(reason)"))
         }
+        storePassword(password, username: username)
+        server.log("Password stored.")
+        return "DONE"
+    }
 
-        if task == "verify_user" {
-            // Check to see if we can perform an authrestart for this user.
-            // FileVault must be active, the hardware must support authrestart,
-            // and the user must be enabled for FileVault.
-            guard let username = request["username"] as? String else {
-                throw FDEUtilError(logAndReturn("Verify user request with no username"))
-            }
-            server.log("Verify FileVault user request for \(username)")
-            if canAttemptAuthRestartFor(username) {
-                server.log("User \(username) ok for auth restart")
-                return "USER VERIFIED"
-            }
-            throw FDEUtilError(logAndReturn("User \(username) can't do auth restart"))
+    /// Check if we have all the required bits to attempt an auth restart
+    func handleVerifyCanAttemptAuthRestart() throws -> String {
+        server.log("Verify ready for auth restart")
+        var havePassword = false
+        if let password = server.storedPassword,
+           !password.isEmpty
+        {
+            havePassword = true
         }
-
-        if task == "verify_filevault" {
-            // check if FileVault is active
-            server.log("Verify FileVault request")
-            if filevaultIsActive() {
-                server.log("FileVault is active.")
-                return "FILEVAULT ON"
-            }
-            throw FDEUtilError(logAndReturn("FileVault is not active."))
+        if canAttemptAuthRestart(havePassword: havePassword) {
+            server.log("Ready for auth restart attempt")
+            return "READY"
         }
+        throw FDEUtilError(logAndReturn("Not ready for FileVault auth restart"))
+    }
 
-        // the task is not one we know how to handle
-        throw FDEUtilError(logAndReturn("Unknown task request: \(task)"))
+    /// Check if a plist containing a recovery key or password is present
+    func handleVerifyRecoveryKeyPresent() throws -> String {
+        server.log("Verify recovery key request")
+        if getAuthRestartKey(quiet: true) != nil {
+            server.log("Valid recovery key plist found")
+            return "PRESENT"
+        }
+        throw FDEUtilError(logAndReturn("No valid recovery key plist"))
+    }
+
+    /// Check to see if we can perform an authrestart for this user.
+    /// FileVault must be active, the hardware must support authrestart,
+    /// and the user must be enabled for FileVault.
+    func handleVerifyUser() throws -> String {
+        guard let username = request["username"] as? String else {
+            throw FDEUtilError(logAndReturn("Verify user request with no username"))
+        }
+        server.log("Verify FileVault user request for \(username)")
+        if canAttemptAuthRestartFor(username) {
+            server.log("User \(username) ok for auth restart")
+            return "USER VERIFIED"
+        }
+        throw FDEUtilError(logAndReturn("User \(username) can't do auth restart"))
+    }
+
+    /// Check if FileVault is active
+    func handleVerifyFileVault() throws -> String {
+        server.log("Verify FileVault request")
+        if filevaultIsActive() {
+            server.log("FileVault is active.")
+            return "FILEVAULT ON"
+        }
+        throw FDEUtilError(logAndReturn("FileVault is not active."))
     }
 }
 
@@ -189,17 +207,23 @@ class AuthRestartRequestHandler {
         let (uid, gid) = getpeerid()
         server.debugLog("Got request from uid \(uid), gid \(gid)")
         // read data
-        let requestData = try? readData(timeout: 1)
-
-        // try to parse it
-        guard let requestData else {
-            server.logError("Request data is nil")
-            try? sendString("ERROR:Empty request\n")
+        let requestData: Data
+        do {
+            requestData = try readData(maxsize: MAX_REQUEST_SIZE, timeout: READ_TIMEOUT)
+        } catch {
+            server.logError("Could not read request from uid \(uid): \(error)")
+            if let socketError = error as? UNIXDomainSocketError, socketError == .timeoutError {
+                try? sendString("ERROR:Timed out waiting for request\n")
+            } else {
+                try? sendString("ERROR:Could not read request\n")
+            }
             return
         }
+
+        // try to parse it
         guard let request = try? readPlist(fromData: requestData) as? PlistDict else {
-            server.logError("Request is not a plist")
-            server.logError(String(decoding: requestData, as: UTF8.self))
+            // requests can contain a password, so log facts about the data and never its content
+            server.logError("Request is not a plist dictionary: \(describeUnusableRequest(requestData))")
             try? sendString("ERROR:Malformed request: not a plist\n")
             return
         }
@@ -221,17 +245,17 @@ class AuthRestartRequestHandler {
         }
     }
 
-    /// Reads data from the connected socket.
+    /// Reads a request from the connected socket; see UNIXDomainSocket.readRequest().
+    /// A request is complete when it parses as a plist.
     func readData(maxsize: Int = 1024, timeout: Int = 10) throws -> Data {
-        // read the data
-        do {
-            let data = try clientSocket.read(maxsize: maxsize, timeout: timeout)
-            server.debugLog("Received: \(data.count) bytes")
-            return data
-        } catch let e as UNIXDomainSocketError {
-            server.logError("Error reading from socket or connection closed")
-            throw e
-        }
+        let data = try clientSocket.readRequest(
+            maxsize: maxsize,
+            timeout: timeout,
+            isComplete: { (try? readPlist(fromData: $0)) != nil },
+            onReadError: { server.logError("Error reading from socket or connection closed: \($0)") }
+        )
+        server.debugLog("Received: \(data.count) bytes")
+        return data
     }
 
     /// Sends the provided data to the connected client.
@@ -247,12 +271,14 @@ class AuthRestartRequestHandler {
         }
     }
 
-    func verifyRequestSyntax(_ request: Any) -> (Bool, String) {
-        if request is PlistDict {
-            return (true, "")
+    /// Checks that the request has the fields its task needs, with the right types.
+    /// Returns (true, "") if valid, or (false, reason) if not. The reason never includes
+    /// any of the request's values, since it could contain a password.
+    func verifyRequestSyntax(_ request: PlistDict) -> (Bool, String) {
+        if let problem = authRestartRequestError(request) {
+            return (false, problem)
         }
-        server.logError(String(describing: request))
-        return (false, "Request is not a plist dictionary")
+        return (true, "")
     }
 
     /// returns uid and gid of peer (client)
@@ -350,20 +376,23 @@ func main() async -> Int32 {
     // check to see if we're root
     if NSUserName() != "root" {
         printStderr("You must run this as root!")
+        // sleep to make launchd happy
         usleep(1_000_000 * 10)
-        return -1
+        return 1
     }
 
     if !verifyExecutableOwnershipAndPermissions() {
+        // sleep to make launchd happy
         usleep(1_000_000 * 10)
-        return -1
+        return 1
     }
 
     // get socket file descriptor from launchd
     guard let socketFD = try? getSocketFd(APPNAME) else {
         munkiLog("Could not get socket descriptor from launchd", logFile: LOGFILENAME)
+        // sleep to make launchd happy
         usleep(1_000_000 * 10)
-        return -1
+        return 1
     }
 
     let daemon = AuthRestartServer(fd: socketFD, debug: DEBUG)
@@ -372,7 +401,7 @@ func main() async -> Int32 {
         try await daemon.run(withTimeout: 10)
     } catch {
         daemon.logError("\(APPNAME) failed: \(error)")
-        return -1
+        return 1
     }
     return 0
 }
