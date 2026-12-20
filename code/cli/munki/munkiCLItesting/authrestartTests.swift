@@ -64,7 +64,7 @@ struct reasonToRefuseStoringPasswordTests {
         #expect(message?.contains("jsmith") == true)
     }
 
-    // A request with no username used to skip every check
+    /// A request with no username used to skip every check
     @Test func leavingOutTheUsernameDoesNotSkipTheEnabledCheck() {
         #expect(reason(username: "", enabled: false) != nil)
     }
@@ -143,8 +143,8 @@ struct describeUnusableRequestTests {
     }
 
     @Test func aCompleteRequestDoesNotRevealThePasswordEither() throws {
-        #expect(!leaks(describeUnusableRequest(try request())))
-        #expect(!leaks(describeUnusableRequest(try request(binary: true))))
+        #expect(try !leaks(describeUnusableRequest(request())))
+        #expect(try !leaks(describeUnusableRequest(request(binary: true))))
     }
 
     @Test func aPlistThatIsNotADictionaryDoesNotRevealThePassword() throws {
@@ -167,7 +167,7 @@ struct describeUnusableRequestTests {
 
     @Test func passwordsContainingXMLAndKeyTagsDoNotSmuggleTextIntoTheKeyList() throws {
         let tricky = "Zq7v</key><key>LEAKEDKEY</key><string>Km9RwXt4"
-        let description = describeUnusableRequest(try request(secret: tricky).prefix(300))
+        let description = try describeUnusableRequest(request(secret: tricky).prefix(300))
         #expect(!description.contains("LEAKEDKEY"))
         #expect(!leaks(description, secret: "Zq7vKm9RwXt4"))
     }
@@ -209,7 +209,7 @@ struct describeUnusableRequestTests {
     }
 
     @Test func aWholeXMLRequestIsRecognizedAsEndingProperly() throws {
-        let description = describeUnusableRequest(try request())
+        let description = try describeUnusableRequest(request())
         #expect(description.contains("ends with </plist>"))
         #expect(!description.contains("cut off"))
     }
@@ -218,7 +218,7 @@ struct describeUnusableRequestTests {
         let data = try request()
         let text = String(decoding: data, as: UTF8.self)
         // cut just after the task value; keys are sorted, so password comes first
-        let end = text.range(of: "</string>", range: text.range(of: "store_password")!.upperBound ..< text.endIndex)!.upperBound
+        let end = try text.range(of: "</string>", range: #require(text.range(of: "store_password")?.upperBound) ..< text.endIndex)!.upperBound
         let description = describeUnusableRequest(Data(text[..<end].utf8))
         #expect(description.contains("keys seen: password, task"))
         #expect(description.contains("task: store_password"))
@@ -228,7 +228,7 @@ struct describeUnusableRequestTests {
     @Test func aRequestCutOffInsideThePasswordShowsThePasswordKeyButNotTheTask() throws {
         let data = try request()
         let text = String(decoding: data, as: UTF8.self)
-        let start = text.range(of: secret)!.lowerBound
+        let start = try #require(text.range(of: secret)?.lowerBound)
         let cut = text.index(start, offsetBy: 5)
         let description = describeUnusableRequest(Data(text[..<cut].utf8))
         #expect(description.contains("keys seen: password"))
@@ -237,7 +237,7 @@ struct describeUnusableRequestTests {
     }
 
     @Test func aBinaryPlistIsRecognized() throws {
-        let description = describeUnusableRequest(try request(binary: true).prefix(20))
+        let description = try describeUnusableRequest(request(binary: true).prefix(20))
         #expect(description.contains("binary plist"))
         #expect(!description.contains("keys seen"))
     }
@@ -262,7 +262,7 @@ struct describeUnusableRequestTests {
     }
 
     @Test func aValidDictionaryIsDescribedAsOne() throws {
-        #expect(describeUnusableRequest(try request()).contains("parses as a plist dictionary"))
+        #expect(try describeUnusableRequest(request()).contains("parses as a plist dictionary"))
     }
 
     @Test func onlyTheFirstTwentyKeysAreListed() throws {
@@ -351,7 +351,7 @@ struct authRestartRequestErrorTests {
         #expect(authRestartRequestError(["task": "store_password", "password": 12345]) == "'password' must be a string")
     }
 
-    // a username of the wrong type used to be treated as no username at all
+    /// a username of the wrong type used to be treated as no username at all
     @Test func storePasswordRejectsAUsernameThatIsNotAString() {
         let request: PlistDict = ["task": "store_password", "password": "secret", "username": 42]
         #expect(authRestartRequestError(request) == "'username' must be a string")
@@ -433,7 +433,7 @@ struct authRestartRequestErrorTests {
         #expect(authRestartRequestError(["task": "delayed_authrestart", "delayminutes": 30]) == nil)
     }
 
-    // a delay of the wrong type used to turn into -1, which means wait indefinitely
+    /// a delay of the wrong type used to turn into -1, which means wait indefinitely
     @Test func delayedAuthRestartRejectsADelayThatIsNotAnInteger() {
         #expect(authRestartRequestError(["task": "delayed_authrestart", "delayminutes": "30"]) == "'delayminutes' must be an integer")
     }
@@ -446,4 +446,3 @@ struct authRestartRequestErrorTests {
         #expect(authRestartRequestError(["task": "restart", "delayminutes": "soon"]) == nil)
     }
 }
-
