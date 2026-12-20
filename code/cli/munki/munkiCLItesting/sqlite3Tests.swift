@@ -92,6 +92,25 @@ struct sqlite3ReadOnlyTests {
         #expect(FileManager.default.fileExists(atPath: path) == false)
     }
 
+    @Test func openErrorExplainsWhatWentWrong() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = (directory as NSString).appendingPathComponent("missing.sqlite")
+        do {
+            _ = try SQL3Connection(path, readOnly: true)
+            Issue.record("Expected opening a missing database read-only to throw")
+        } catch {
+            // not just a bare result code
+            #expect("\(error)".contains("unable to open database file"))
+            #expect("\(error)".contains("(14)"))
+        }
+    }
+
+    @Test func errorStringDescribesResultCodes() {
+        #expect(SQL3Connection.errorString(for: SQL3Status.corrupt) == "database disk image is malformed")
+        #expect(SQL3Connection.errorString(for: SQL3Status.notADatabase) == "file is not a database")
+    }
+
     @Test func defaultOpenOfMissingDatabaseCreatesIt() throws {
         let directory = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }

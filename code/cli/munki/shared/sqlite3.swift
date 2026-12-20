@@ -153,7 +153,7 @@ class SQL3Connection {
             let resultcode = sqlite3_close_v2(db)
             db = nil
             if resultcode != SQLITE_OK {
-                throw SQL3Error("Error closing database: \(resultcode)")
+                throw SQL3Error("Error closing database: \(SQL3Connection.errorString(for: resultcode)) (\(resultcode))")
             }
         }
     }
@@ -165,13 +165,23 @@ class SQL3Connection {
         let mode = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
         let resultcode = sqlite3_open_v2(path, &db, mode | SQLITE_OPEN_NOMUTEX, nil)
         if resultcode != SQLITE_OK {
+            // even a failed open gives us a handle that holds the error message
+            let message = db != nil ? errorMessage() : SQL3Connection.errorString(for: resultcode)
             try? close()
             db = nil
-            throw SQL3Error("Error opening database: \(resultcode)")
+            throw SQL3Error("Error opening database: \(message) (\(resultcode))")
         }
         // if another connection has the database locked, wait a bit for it to be released
         // instead of failing immediately with SQLITE_BUSY
         sqlite3_busy_timeout(db, SQL3_BUSY_TIMEOUT_MS)
+    }
+
+    /// A short description of a SQLite result code, like "unable to open database file"
+    static func errorString(for resultcode: Int32) -> String {
+        if let cstr = sqlite3_errstr(resultcode) {
+            return String(cString: cstr)
+        }
+        return "unknown error"
     }
 
     func errorMessage() -> String {
