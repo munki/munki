@@ -105,11 +105,10 @@ class FDEUtil {
             }
             let username = request["username"] as? String ?? ""
             server.log("Username in request: \(username)")
-            // don't store the password if the user isn't enabled for FileVault
-            if !username.isEmpty,
-               !canAttemptAuthRestartFor(username)
-            {
-                throw FDEUtilError(logAndReturn("User \(username) can't do FileVault auth restart"))
+            // don't hold on to a password we couldn't use: this applies whether or not
+            // the request includes a username
+            if let reason = reasonToRefuseStoringPassword(username: username) {
+                throw FDEUtilError(logAndReturn("Not storing password: \(reason)"))
             }
             storePassword(password, username: username)
             server.log("Password stored.")

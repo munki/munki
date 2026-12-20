@@ -89,6 +89,34 @@ func canAttemptAuthRestartFor(_ username: String) -> Bool {
     return performAuthRestarts && filevaultIsActive() && supportsAuthRestart() && isFilevaultUser(username)
 }
 
+/// Returns the reason we should refuse to hold a FileVault password for a later authorized
+/// restart, or nil if it's fine to keep it. We only keep a password we could actually use:
+/// authorized restarts must be enabled, FileVault must be active, and the hardware must support
+/// them. If a username is given, that user must also be able to unlock the volume.
+/// A request that leaves the username out is not exempt from any of the other checks.
+/// The checks are parameters so they can be replaced in tests; they run only as needed.
+func reasonToRefuseStoringPassword(
+    username: String,
+    performAuthRestarts: Bool = boolPref("PerformAuthRestarts") ?? false,
+    isFileVaultActive: () -> Bool = filevaultIsActive,
+    supportsAuthRestart supports: () -> Bool = supportsAuthRestart,
+    isFileVaultUser: (String) -> Bool = isFilevaultUser
+) -> String? {
+    if !performAuthRestarts {
+        return "Authorized restarts are not enabled"
+    }
+    if !isFileVaultActive() {
+        return "FileVault is not active"
+    }
+    if !supports() {
+        return "This Mac does not support authorized restarts"
+    }
+    if !username.isEmpty, !isFileVaultUser(username) {
+        return "User \(username) can't do FileVault auth restart"
+    }
+    return nil
+}
+
 /// Returns recovery key as a string. If we fail to get the proper information, returns nil.
 /// If quiet is set, fail silently
 func getAuthRestartKey(quiet: Bool = false) -> String? {
