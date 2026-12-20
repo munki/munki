@@ -147,7 +147,7 @@ func authRestartRequestError(_ request: PlistDict) -> String? {
         return looksLikeAnIdentifier ? "Unknown task: \(task)" : "Unknown task"
     }
 
-    /// Checks a string field; returns a message if it's the wrong type, too long, or (when required) empty
+    // Checks a string field; returns a message if it's the wrong type, too long, or (when required) empty
     func problemWithString(_ key: String, required: Bool, maxLength: Int, allowEmpty: Bool = false) -> String? {
         guard let value = request[key] else {
             return required ? "Missing '\(key)'" : nil
@@ -229,14 +229,13 @@ func describeUnusableRequest(_ data: Data) -> String {
             facts.append("parses as a plist dictionary")
         } else {
             // describe the kind of thing it is, never what's in it
-            let kind: String
-            switch plist {
-            case is [Any]: kind = "an array"
-            case is String: kind = "a string"
-            case is Data: kind = "data"
-            case is Date: kind = "a date"
-            case is NSNumber: kind = "a number"
-            default: kind = "something else"
+            let kind = switch plist {
+            case is [Any]: "an array"
+            case is String: "a string"
+            case is Data: "data"
+            case is Date: "a date"
+            case is NSNumber: "a number"
+            default: "something else"
             }
             facts.append("parses as a plist, but it's \(kind), not a dictionary")
         }
