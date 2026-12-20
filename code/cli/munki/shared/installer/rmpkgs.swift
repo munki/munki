@@ -290,6 +290,13 @@ func getPkgDataAndAddtoDB(pkg: PlistDict, dbPath: String = pkgDBPath()) async th
 }
 
 /// Imports package data from pkgutil into the package database at `dbPath`.
+///
+/// This deliberately fails closed: if any one package can't be imported (for example, pkgutil
+/// can't list its files), the whole import fails, and so does removePackages(). We don't skip
+/// the package and carry on, because getPathsToRemove() treats a path as removable when no
+/// other package in the database lists it. A database missing a package could therefore get
+/// files that package also installed deleted out from under it. The error names the package
+/// that couldn't be imported, so the problem can be found and fixed.
 func importFromPkgutil(dbPath: String = pkgDBPath()) async throws {
     var pkglist = [PlistDict]()
     // get info plists about all installed pkgs
@@ -353,8 +360,9 @@ func initReceiptDB(forcerebuild: Bool = false) async throws {
 ///
 /// Note: this doesn't guard against two rebuilds running at the same time. Both would use the
 /// same temporary file, and the second would delete the first's work in progress. That's not a
-/// concern today because removepackages is run by one process at a time (managedsoftwareupdate
-/// runs it serially). If that ever changes, a lock file would be needed.
+/// concern today: managedsoftwareupdate calls removePackages() in-process, one item at a time,
+/// and it's unlikely that an admin runs the removepackages tool at the same moment.
+/// If concurrent use ever becomes realistic, a lock file would be needed.
 func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) async throws {
     let filemanager = FileManager.default
     let tmpPath = path + ".building"
