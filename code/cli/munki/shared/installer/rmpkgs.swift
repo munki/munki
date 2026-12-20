@@ -53,9 +53,13 @@ private let display = DisplayAndLog.main
  #################################################################
  */
 
+/// If set, the package DB is kept here instead of in the Managed Installs directory.
+/// Only tests should set this.
+var pkgDBPathOverride: String?
+
 /// Returns path to our package DB
 func pkgDBPath() -> String {
-    return managedInstallsDir(subpath: "b.receiptdb")
+    return pkgDBPathOverride ?? managedInstallsDir(subpath: "b.receiptdb")
 }
 
 /// Checks to see if our internal package (receipt) DB should be rebuilt.

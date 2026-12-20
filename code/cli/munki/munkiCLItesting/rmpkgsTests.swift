@@ -1,0 +1,212 @@
+//
+//  rmpkgsTests.swift
+//  munkiCLItesting
+//
+//  Created by Greg Neagle on 12/19/26.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//       https://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+
+import Foundation
+import Testing
+
+/// A scratch receipt database, set up the way initReceiptDB() sets one up.
+/// pkgDBPath() is pointed at it for the life of the object.
+private final class ScratchReceiptDB {
+    let directory: String
+    let path: String
+
+    init() throws {
+        directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("rmpkgsTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        path = (directory as NSString).appendingPathComponent("b.receiptdb")
+        pkgDBPathOverride = path
+
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        try conn.execute("PRAGMA journal_mode = WAL;")
+        try conn.execute("PRAGMA synchronous = normal;")
+        try createReceiptDBTables(conn)
+    }
+
+    deinit {
+        pkgDBPathOverride = nil
+        try? FileManager.default.removeItem(atPath: directory)
+    }
+
+    func add(_ pkgid: String, files: [String], ppath: String = "") throws {
+        try insertPkgDataIntoPkgDB(
+            pkgdata: PkgData(timestamp: 1_700_000_000, pkgid: pkgid, version: "1.0", ppath: ppath, files: files)
+        )
+    }
+
+    /// Runs a query that returns a single integer
+    func count(_ query: String) throws -> Int {
+        let conn = try SQL3Connection(path, readOnly: true)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn, SQLString: query)
+        guard statement.step() == SQL3Status.row else {
+            throw SQL3Error("No result for \(query)")
+        }
+        return Int(statement.int64(column: 0))
+    }
+
+    func journalMode() throws -> String {
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn, SQLString: "PRAGMA journal_mode")
+        guard statement.step() == SQL3Status.row else {
+            throw SQL3Error("No journal mode")
+        }
+        return statement.text(column: 0)
+    }
+}
+
+// These tests share the pkgDBPathOverride global, so they can't run in parallel
+@Suite(.serialized)
+struct receiptDatabaseTests {
+    @Test func insertedPackageCanBeFoundByPkgid() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["usr", "usr/local", "usr/local/a"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        #expect(keys.count == 1)
+        #expect(Int(keys[0]) != nil)
+    }
+
+    @Test func unknownPackageIsNotFound() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["usr/local/a"])
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.nothere"]).isEmpty)
+    }
+
+    @Test func severalPackagesCanBeLookedUpAtOnce() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try db.add("com.example.pkgB", files: ["b"])
+        try db.add("com.example.pkgC", files: ["c"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA", "com.example.pkgC"])
+        #expect(keys.count == 2)
+    }
+
+    @Test func keysAreReturnedAsDecimalStrings() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try db.add("com.example.pkgB", files: ["b"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgB"])
+        #expect(keys == ["2"])
+    }
+
+    @Test func pathsSharedWithAnotherPackageAreNotRemoved() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["opt", "opt/shared", "opt/onlyA", "opt/onlyA/file"])
+        try db.add("com.example.pkgB", files: ["opt", "opt/shared", "opt/onlyB"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        let paths = try getPathsToRemove(pkgKeys: keys)
+        #expect(Set(paths) == ["opt/onlyA", "opt/onlyA/file"])
+    }
+
+    @Test func allPathsOfAnUnsharedPackageAreRemoved() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a", "dir", "dir/b"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        #expect(Set(try getPathsToRemove(pkgKeys: keys)) == ["a", "dir", "dir/b"])
+    }
+
+    @Test func installLocationIsPrependedToPaths() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["bin/tool"], ppath: "usr/local")
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        #expect(try getPathsToRemove(pkgKeys: keys) == ["usr/local/bin/tool"])
+    }
+
+    @Test func pathsWithSpacesQuotesAndUnicodeRoundTrip() throws {
+        let db = try ScratchReceiptDB()
+        let files = ["Applications/My App.app", "Applications/Bob's \"Tool\".app", "Library/Café – 日本語 😀/file"]
+        try db.add("com.example.pkgA", files: files)
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        #expect(Set(try getPathsToRemove(pkgKeys: keys)) == Set(files))
+    }
+
+    @Test func emptyFileEntriesAreSkipped() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a", "", "b"])
+        #expect(try db.count("SELECT COUNT(*) FROM paths") == 2)
+    }
+
+    @Test func pathListedByTwoPackagesIsStoredOnce() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["opt", "opt/a"])
+        try db.add("com.example.pkgB", files: ["opt", "opt/b"])
+        #expect(try db.count("SELECT COUNT(*) FROM paths") == 3)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 4)
+    }
+
+    @Test func largePackageIsStoredInOneTransaction() throws {
+        let db = try ScratchReceiptDB()
+        let files = (0 ..< 3000).map { "opt/big/file\($0)" }
+        try db.add("com.example.big", files: files)
+        #expect(try db.count("SELECT COUNT(*) FROM paths") == 3000)
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.big"])
+        #expect(try getPathsToRemove(pkgKeys: keys).count == 3000)
+    }
+
+    @Test func databaseUsesWriteAheadLogging() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try db.journalMode() == "wal")
+    }
+
+    @Test func removingReceiptsForgetsThePackageAndItsOrphanedPaths() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["opt", "opt/shared", "opt/onlyA"])
+        try db.add("com.example.pkgB", files: ["opt", "opt/shared", "opt/onlyB"])
+        let keysA = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+
+        try removePkgReceipts(pkgKeys: keysA, updateApplePkgDB: false)
+
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"]).isEmpty)
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgB"]).count == 1)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+        // pkgA's own path is gone; paths pkgB still uses remain
+        #expect(try db.count("SELECT COUNT(*) FROM paths WHERE path = 'opt/onlyA'") == 0)
+        #expect(try db.count("SELECT COUNT(*) FROM paths") == 3)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 3)
+    }
+
+    @Test func removingReceiptsIgnoresKeysThatAreNotNumbers() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try removePkgReceipts(pkgKeys: ["not-a-number"], updateApplePkgDB: false)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+    }
+
+    @Test func removingReceiptsForUnknownKeyChangesNothing() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try removePkgReceipts(pkgKeys: ["999"], updateApplePkgDB: false)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+        #expect(try db.count("SELECT COUNT(*) FROM paths") == 1)
+    }
+
+    @Test func databaseCanBeReadWhileAnotherConnectionHoldsItOpen() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        // WAL mode allows readers alongside an open connection
+        let other = try SQL3Connection(db.path)
+        defer { try? other.close() }
+        let statement = try SQL3Statement(connection: other, SQLString: "SELECT pkgid FROM pkgs")
+        #expect(statement.step() == SQL3Status.row)
+        try db.add("com.example.pkgB", files: ["b"])
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgB"]).count == 1)
+    }
+}
