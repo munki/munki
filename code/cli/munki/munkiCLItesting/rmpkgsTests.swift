@@ -62,6 +62,29 @@ private final class ScratchReceiptDB {
         return Int(statement.int64(column: 0))
     }
 
+    /// Overwrites everything after the first `keepingPages` pages with junk, so the schema
+    /// can still be read but the data can't
+    func damageData(keepingPages: Int = 4) throws {
+        let handle = try FileHandle(forUpdating: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        let start = UInt64(keepingPages * 4096)
+        try #require(size > start, "database too small to damage")
+        try handle.seek(toOffset: start)
+        handle.write(Data(repeating: 0xA5, count: Int(size - start)))
+    }
+
+    /// Adds enough packages, with long ids, that each table needs many pages
+    func addManyPackages(count: Int = 120) throws -> [String] {
+        var pkgids = [String]()
+        for index in 0 ..< count {
+            let pkgid = "com.example.package\(index)." + String(repeating: "x", count: 200)
+            try add(pkgid, files: ["opt/p\(index)/a", "opt/p\(index)/b"])
+            pkgids.append(pkgid)
+        }
+        return pkgids
+    }
+
     func journalMode() throws -> String {
         let conn = try SQL3Connection(path)
         defer { try? conn.close() }
@@ -223,6 +246,28 @@ struct receiptDatabaseTests {
         #expect(try getPathsToRemove(pkgKeys: keys).count == 50)
     }
 
+    @Test func unreadablePackageTableIsAnErrorNotAnEmptyResult() throws {
+        let db = try ScratchReceiptDB()
+        let pkgids = try db.addManyPackages()
+        // sanity check: everything can be found before the damage
+        #expect(try getPkgKeysFromPkgDB(pkgids: pkgids).count == pkgids.count)
+        try db.damageData()
+        #expect(throws: MunkiError.self) {
+            _ = try getPkgKeysFromPkgDB(pkgids: pkgids)
+        }
+    }
+
+    @Test func unreadablePathTablesAreAnErrorNotAnEmptyList() throws {
+        let db = try ScratchReceiptDB()
+        let pkgids = try db.addManyPackages()
+        let keys = try getPkgKeysFromPkgDB(pkgids: pkgids)
+        #expect(try getPathsToRemove(pkgKeys: keys).count == pkgids.count * 2)
+        try db.damageData()
+        #expect(throws: MunkiError.self) {
+            _ = try getPathsToRemove(pkgKeys: keys)
+        }
+    }
+
     @Test func removingReceiptsForgetsThePackageAndItsOrphanedPaths() throws {
         let db = try ScratchReceiptDB()
         try db.add("com.example.pkgA", files: ["opt", "opt/shared", "opt/onlyA"])
@@ -238,6 +283,205 @@ struct receiptDatabaseTests {
         #expect(try db.count("SELECT COUNT(*) FROM paths WHERE path = 'opt/onlyA'") == 0)
         #expect(try db.count("SELECT COUNT(*) FROM paths") == 3)
         #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 3)
+    }
+
+    /// Makes deleting from `table` fail for rows matching `condition`
+    private func blockDeletes(from table: String, where condition: String, in db: ScratchReceiptDB) throws {
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        try conn.execute("""
+            CREATE TRIGGER block_delete BEFORE DELETE ON \(table)
+            WHEN \(condition)
+            BEGIN SELECT RAISE(ABORT, 'delete blocked for testing'); END
+        """)
+    }
+
+    @Test func deletePkgKeyRemovesThePackageAndItsPaths() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1", "a2"])
+        try db.add("com.example.pkgB", files: ["b1"])
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        try deletePkgKeyFromDB(connection: conn, pkgKey: 1)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths WHERE pkg_key = 1") == 0)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths WHERE pkg_key = 2") == 1)
+    }
+
+    @Test func deletePkgKeyForUnknownKeyChangesNothing() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1"])
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        try deletePkgKeyFromDB(connection: conn, pkgKey: 99)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 1)
+    }
+
+    @Test func deletePkgKeyWorksInsideAnOpenTransaction() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1"])
+        try db.add("com.example.pkgB", files: ["b1"])
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        try conn.execute("BEGIN TRANSACTION")
+        try deletePkgKeyFromDB(connection: conn, pkgKey: 1)
+        try conn.execute("ROLLBACK")
+        // the caller's rollback undoes the delete, since it was part of their transaction
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 2)
+    }
+
+    @Test func deletePkgKeyThrowsAndKeepsPathsWhenThePackageRowCannotBeDeleted() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1", "a2"])
+        try blockDeletes(from: "pkgs", where: "1", in: db)
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        #expect(throws: MunkiError.self) {
+            try deletePkgKeyFromDB(connection: conn, pkgKey: 1)
+        }
+        // the paths deleted before the failure were put back
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 2)
+    }
+
+    @Test func deletePkgKeyThrowsWhenThePathRowsCannotBeDeleted() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1"])
+        try blockDeletes(from: "pkgs_paths", where: "1", in: db)
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        #expect(throws: MunkiError.self) {
+            try deletePkgKeyFromDB(connection: conn, pkgKey: 1)
+        }
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths") == 1)
+    }
+
+    @Test func connectionIsUsableAfterAFailedDelete() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1"])
+        try db.add("com.example.pkgB", files: ["b1"])
+        try blockDeletes(from: "pkgs", where: "OLD.pkg_key = 1", in: db)
+        let conn = try SQL3Connection(db.path)
+        defer { try? conn.close() }
+        #expect(throws: MunkiError.self) {
+            try deletePkgKeyFromDB(connection: conn, pkgKey: 1)
+        }
+        // the failed attempt didn't leave a savepoint or transaction open
+        try deletePkgKeyFromDB(connection: conn, pkgKey: 2)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 1)
+    }
+
+    @Test func removingReceiptsStillRemovesOthersWhenOneFailsAndThenThrows() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.blocked", files: ["x1", "x2"])
+        try db.add("com.example.fine", files: ["y1"])
+        try blockDeletes(from: "pkgs", where: "OLD.pkgid = 'com.example.blocked'", in: db)
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.blocked", "com.example.fine"])
+
+        do {
+            try removePkgReceipts(pkgKeys: keys, updateApplePkgDB: false)
+            Issue.record("Expected removePkgReceipts to report the failure")
+        } catch let error as MunkiError {
+            #expect(error.description.contains("com.example.blocked"))
+            #expect(!error.description.contains("com.example.fine"))
+        }
+        // the one that couldn't be removed is intact; the other is gone
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.blocked"]).count == 1)
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.fine"]).isEmpty)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs_paths WHERE pkg_key = 1") == 2)
+        #expect(try db.count("SELECT COUNT(*) FROM paths") == 2)
+    }
+
+    @Test func packageIsForgottenByAppleEvenWhenOurDatabaseCannotRemoveIt() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.blocked", files: ["x1"])
+        try db.add("com.example.fine", files: ["y1"])
+        try blockDeletes(from: "pkgs", where: "OLD.pkgid = 'com.example.blocked'", in: db)
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.blocked", "com.example.fine"])
+
+        var forgotten = [String]()
+        #expect(throws: MunkiError.self) {
+            try removePkgReceipts(pkgKeys: keys, updateApplePkgDB: true) { forgotten.append($0) }
+        }
+        #expect(forgotten == ["com.example.blocked", "com.example.fine"])
+    }
+
+    @Test func applesDatabaseIsLeftAloneWhenNotRequested() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        var forgotten = [String]()
+        try removePkgReceipts(pkgKeys: keys, updateApplePkgDB: false) { forgotten.append($0) }
+        #expect(forgotten.isEmpty)
+    }
+
+    @Test func failureToRemoveOrphanedPathsIsReportedAsAnError() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a1"])
+        try blockDeletes(from: "paths", where: "1", in: db)
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+
+        var forgotten = [String]()
+        do {
+            try removePkgReceipts(pkgKeys: keys, updateApplePkgDB: true) { forgotten.append($0) }
+            Issue.record("Expected removePkgReceipts to report the failure")
+        } catch let error as MunkiError {
+            #expect(error.description.contains("orphaned paths"))
+        }
+        // the package itself was still removed from both databases
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 0)
+        #expect(forgotten == ["com.example.pkgA"])
+    }
+
+    @Test func removeReceiptDataLeavesTheDatabaseWhenAllGoesWell() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try db.add("com.example.pkgB", files: ["b"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
+        var forgotten = [String]()
+        #expect(removeReceiptData(pkgKeys: keys) { forgotten.append($0) })
+        #expect(forgotten == ["com.example.pkgA"])
+        #expect(FileManager.default.fileExists(atPath: db.path))
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgB"]).count == 1)
+    }
+
+    @Test func removeReceiptDataDeletesTheWholeDatabaseAfterAnyProblem() async throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.blocked", files: ["x1"])
+        try db.add("com.example.fine", files: ["y1"])
+        try blockDeletes(from: "pkgs", where: "OLD.pkgid = 'com.example.blocked'", in: db)
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.blocked", "com.example.fine"])
+        // companion files that SQLite may leave next to the database
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try Data("x".utf8).write(to: URL(fileURLWithPath: db.path + suffix))
+        }
+
+        var forgotten = [String]()
+        #expect(removeReceiptData(pkgKeys: keys) { forgotten.append($0) } == false)
+
+        // Apple's database was still updated for both packages
+        #expect(forgotten == ["com.example.blocked", "com.example.fine"])
+        // and our database is gone entirely, so the next run starts over
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            #expect(FileManager.default.fileExists(atPath: db.path + suffix) == false)
+        }
+        #expect(shouldRebuildReceiptDB())
+
+        // ... and a new one can be built in its place
+        try await rebuildReceiptDB(at: db.path) { try insertPkgDataIntoPkgDB(
+            pkgdata: PkgData(timestamp: 1, pkgid: "com.example.new", version: "1.0", ppath: "", files: ["n"]),
+            dbPath: $0
+        ) }
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.new"]).count == 1)
+    }
+
+    @Test func removeReceiptDBDoesNothingWhenThereIsNoDatabase() throws {
+        let db = try ScratchReceiptDB()
+        removeReceiptDB()
+        removeReceiptDB()
+        #expect(FileManager.default.fileExists(atPath: db.path) == false)
     }
 
     @Test func removingReceiptsIgnoresKeysThatAreNotNumbers() throws {
