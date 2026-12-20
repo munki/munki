@@ -53,9 +53,13 @@ private let display = DisplayAndLog(logname: "removepackages.log")
  #################################################################
  */
 
+/// If set, the package DB is kept here instead of in the Managed Installs directory.
+/// Only tests should set this.
+var pkgDBPathOverride: String?
+
 /// Returns path to our package DB
 func pkgDBPath() -> String {
-    return managedInstallsDir(subpath: "b.receiptdb")
+    return pkgDBPathOverride ?? managedInstallsDir(subpath: "b.receiptdb")
 }
 
 /// Checks to see if our internal package (receipt) DB should be rebuilt.
@@ -122,8 +126,8 @@ struct PkgData {
 
 /// Inserts a pkg row into the db, returns rowid
 /// (which should be an alias for the integer primary key "pkg_key")
-func insertPkgDataIntoPkgDB(pkgdata: PkgData) throws {
-    let connection = try SQL3Connection(pkgDBPath())
+func insertPkgDataIntoPkgDB(pkgdata: PkgData, dbPath: String = pkgDBPath()) throws {
+    let connection = try SQL3Connection(dbPath)
     try connection.execute("PRAGMA journal_mode = WAL;")
     try connection.execute("PRAGMA synchronous = normal;")
     try connection.execute("BEGIN TRANSACTION")
@@ -177,17 +181,21 @@ func insertFileInfoIntoPkgDB(
         var pathKey = Int64(0)
         try pathsQuery.reset()
         try pathsQuery.bindText(path, position: 1)
-        // if we get a result of SQLITE_ROW, we found it
-        if pathsQuery.step() == SQL3Status.row {
+        let lookupResult = pathsQuery.step()
+        if lookupResult == SQL3Status.row {
+            // we found it
             pathKey = pathsQuery.int64(column: 0)
-        } else {
-            // need to insert the path
+        } else if lookupResult == SQL3Status.done {
+            // not there; need to insert the path
             try pathsInsert.reset()
             try pathsInsert.bindText(path, position: 1)
             if pathsInsert.step() != SQL3Status.done {
                 throw MunkiError("Could not insert path data into db: \(connection.errorMessage())")
             }
             pathKey = connection.lastrowid()
+        } else {
+            // a failed lookup is not the same as "not found"
+            throw MunkiError("Could not look up path in db: \(connection.errorMessage())")
         }
         // now insert into pkgs_paths table
         try pkgsPathsInsert.reset()
@@ -242,7 +250,8 @@ func getBomFilesForPkg(_ pkgid: String) -> [String]? {
     let result = runCLI(
         "/usr/bin/lsbom", arguments: ["-s", bomPath]
     )
-    if result.exitcode != 0 {
+    // if we may not have got the whole list, don't trust it; the caller will fall back to pkgutil
+    if result.exitcode != 0 || !result.outputComplete {
         return nil
     }
     var filelist = result.output.components(separatedBy: "\n").filter { !$0.isEmpty && $0 != "." }
@@ -270,19 +279,67 @@ func getFilesForPkg(_ pkgid: String) async throws -> [String] {
             "Error calling pkgutil to get list of files for \(pkgid): \(result.error)"
         )
     }
+    // A truncated list would make this package look like it owns fewer files than it does
+    if !result.outputComplete {
+        throw MunkiError("Could not read the complete list of files for \(pkgid) from pkgutil")
+    }
     return result.output.components(separatedBy: "\n").filter { !$0.isEmpty }
 }
 
-/// Adds metadata for pkgid to our database
-func getPkgDataAndAddtoDB(pkg: PlistDict) async throws {
-    var pkgdata = try getPkgMetaData(pkg)
-    let fileList = try await getFilesForPkg(pkgdata.pkgid)
-    pkgdata.files = fileList
-    try insertPkgDataIntoPkgDB(pkgdata: pkgdata)
+/// How many packages' file lists we ask for at the same time
+let MAX_CONCURRENT_FILE_LISTINGS = 6
+
+/// Gets the list of files for each package, a few packages at a time, because most of the
+/// time is spent waiting on lsbom and pkgutil. `handle` is called, one package at a time, with
+/// each package's index and files, in the order of `pkgids` (no matter which finishes first).
+/// If listing any package fails, or `handle` throws, the error is thrown and the
+/// listings still running are cancelled.
+func forEachFileList(
+    pkgids: [String],
+    maxConcurrent: Int = MAX_CONCURRENT_FILE_LISTINGS,
+    listFiles: @escaping (String) async throws -> [String] = getFilesForPkg,
+    handle: (Int, [String]) async throws -> Void
+) async throws {
+    if pkgids.isEmpty {
+        return
+    }
+    let limit = max(1, maxConcurrent)
+    try await withThrowingTaskGroup(of: (Int, [String]).self) { group in
+        var nextToStart = 0
+        func startNext() {
+            let index = nextToStart
+            nextToStart += 1
+            let pkgid = pkgids[index]
+            group.addTask { try await (index, listFiles(pkgid)) }
+        }
+        while nextToStart < min(limit, pkgids.count) {
+            startNext()
+        }
+        // lists that have arrived but aren't next in line yet
+        var waiting = [Int: [String]]()
+        var nextToHandle = 0
+        for try await (index, files) in group {
+            waiting[index] = files
+            if nextToStart < pkgids.count {
+                startNext()
+            }
+            while let ready = waiting.removeValue(forKey: nextToHandle) {
+                try await handle(nextToHandle, ready)
+                nextToHandle += 1
+            }
+        }
+    }
 }
 
-/// Imports package data from pkgutil into our internal package database.
-func importFromPkgutil() async throws {
+/// Imports package data from pkgutil into the package database at `dbPath`.
+///
+/// This deliberately fails closed: if any one package can't be imported (for example, pkgutil
+/// can't list its files), the whole import fails, and so does removePackages(). We don't skip
+/// the package and carry on, because getPathsToRemove() treats a path as removable when no
+/// other package in the database lists it. A database missing a package could therefore get
+/// files that package also installed deleted out from under it. The error names the package
+/// that couldn't be imported, so the problem can be found and fixed.
+func importFromPkgutil(dbPath: String = pkgDBPath()) async throws {
     var pkglist = [PlistDict]()
     // get info plists about all installed pkgs
     let results = await runCliAsync(
@@ -307,18 +364,21 @@ func importFromPkgutil() async throws {
             pkglist.append(plist)
         }
     }
-    // import each package into the receipt database
-    let pkgCount = pkglist.count
+    // import each package into the receipt database. Getting the files for several packages
+    // at once is much faster; the database is written to one package at a time, in order.
+    let pkgMetaData = try pkglist.map { try getPkgMetaData($0) }
+    let pkgCount = pkgMetaData.count
     var current = 0
     displayPercentDone(current: current, maximum: pkgCount)
-    for pkg in pkglist {
+    try await forEachFileList(pkgids: pkgMetaData.map(\.pkgid)) { index, files in
         if stopRequested() {
             throw UserCancelled()
         }
         current += 1
-        let pkgid = pkg["pkgid"] as? String ?? "<unknown>"
-        display.detail("Importing \(pkgid)...")
-        try await getPkgDataAndAddtoDB(pkg: pkg)
+        var pkgdata = pkgMetaData[index]
+        pkgdata.files = files
+        display.detail("Importing \(pkgdata.pkgid)...")
+        try insertPkgDataIntoPkgDB(pkgdata: pkgdata, dbPath: dbPath)
         displayPercentDone(current: current, maximum: pkgCount)
     }
 }
@@ -331,48 +391,108 @@ func initReceiptDB(forcerebuild: Bool = false) async throws {
     }
 
     display.minorStatus("Gathering information on installed packages")
+    try await rebuildReceiptDB(at: pkgDBPath()) { try await importFromPkgutil(dbPath: $0) }
+}
 
-    let pkgdb = pkgDBPath()
+/// Builds a new receipt database at `path`, replacing any existing (out-of-date or damaged) one.
+///
+/// Any existing database is deleted first, so we never need room for two copies. The new
+/// database is then built in a temporary file next to `path`; `populate` is given that file's
+/// path and fills it in. Only when it is complete is it renamed into place. If `populate` fails
+/// or is cancelled, or we are interrupted, no database is left at `path` (and no partial one),
+/// so the next call builds from scratch. That matters because shouldRebuildReceiptDB() trusts a
+/// database that is newer than the install history, and a half-built one would look new.
+/// Trusting a database that's missing packages would mean treating files as unshared when
+/// another (unimported) package also installed them.
+///
+/// Note: this doesn't guard against two rebuilds running at the same time. Both would use the
+/// same temporary file, and the second would delete the first's work in progress. That's not a
+/// concern today: managedsoftwareupdate calls removePackages() in-process, one item at a time,
+/// and it's unlikely that an admin runs the removepackages tool at the same moment.
+/// If concurrent use ever becomes realistic, a lock file would be needed.
+func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) async throws {
     let filemanager = FileManager.default
-    if filemanager.fileExists(atPath: pkgdb) {
+    let tmpPath = path + ".building"
+    func removeFiles(at basePath: String, suffixes: [String]) {
+        for suffix in suffixes {
+            try? filemanager.removeItem(atPath: basePath + suffix)
+        }
+    }
+    // leftovers from an earlier attempt that didn't finish
+    removeFiles(at: tmpPath, suffixes: ["", "-wal", "-shm", "-journal"])
+    defer { removeFiles(at: tmpPath, suffixes: ["", "-wal", "-shm", "-journal"]) }
+
+    // Remove the old database first. The log files go too, so they can't be applied to the new one.
+    removeFiles(at: path, suffixes: ["-wal", "-shm", "-journal"])
+    if filemanager.fileExists(atPath: path) {
         do {
-            try filemanager.removeItem(atPath: pkgdb)
+            try filemanager.removeItem(atPath: path)
         } catch {
-            throw MunkiError("Could not remove out-of-date receipt database.")
+            throw MunkiError("Could not remove out-of-date receipt database: \(error)")
         }
     }
 
-    let conn = try SQL3Connection(pkgdb)
+    let conn = try SQL3Connection(tmpPath)
     try conn.execute("PRAGMA journal_mode = WAL;")
     try conn.execute("PRAGMA synchronous = normal;")
     try createReceiptDBTables(conn)
     try conn.close()
-    try await importFromPkgutil()
+
+    try await populate(tmpPath)
+
+    // make sure everything is in the main database file, not just the write-ahead log
+    let checkpointConn = try SQL3Connection(tmpPath)
+    try checkpointConn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    try checkpointConn.close()
+
+    // the new database only ever appears at `path` complete
+    if rename(tmpPath, path) != 0 {
+        throw MunkiError("Could not move new receipt database into place: \(String(cString: strerror(errno)))")
+    }
 }
 
-/// Prepares a list of values for use in a SQL query
-func quoteAndJoin(_ stringList: [String]) -> String {
-    let quotedStrings = stringList.map { "\"\($0)\"" }
-    return "(" + quotedStrings.joined(separator: ",") + ")"
+/// Returns the placeholders for a list of `count` values to be used in a SQL "IN" clause,
+/// like "(?1, ?2, ?3)". The values are bound to the statement by position, starting at 1,
+/// so they never have to be quoted or escaped, and the same list can be used more than once
+/// in a query without binding the values again.
+func placeholderList(count: Int) -> String {
+    return "(" + (0 ..< count).map { "?\($0 + 1)" }.joined(separator: ", ") + ")"
+}
+
+/// Returns the text in the first column of every row the statement returns.
+/// Throws if reading stops because of an error instead of because there are no more rows;
+/// a partial list could be mistaken for the complete answer.
+private func firstColumnOfEveryRow(of query: SQL3Statement, connection: SQL3Connection) throws -> [String] {
+    var values = [String]()
+    while true {
+        let result = query.step()
+        if result == SQL3Status.row {
+            values.append(query.text(column: 0))
+        } else if result == SQL3Status.done {
+            return values
+        } else {
+            throw MunkiError("Error reading from internal database: \(connection.errorMessage())")
+        }
+    }
 }
 
 /// Given a list of package ids, returns
 /// a list of pkg_keys from the pkgs table in our database.
 func getPkgKeysFromPkgDB(pkgids: [String]) throws -> [String] {
-    var keys = [String]()
-    let sqlString = "SELECT pkg_key FROM pkgs WHERE pkgid IN " + quoteAndJoin(pkgids)
+    let sqlString = "SELECT pkg_key FROM pkgs WHERE pkgid IN " + placeholderList(count: pkgids.count)
     let connection = try SQL3Connection(pkgDBPath())
     let query = try SQL3Statement(connection: connection, SQLString: sqlString)
-    while query.step() == SQL3Status.row {
-        keys.append(query.text(column: 0))
+    for (index, pkgid) in pkgids.enumerated() {
+        try query.bindText(pkgid, position: Int32(index + 1))
     }
-    return keys
+    return try firstColumnOfEveryRow(of: query, connection: connection)
 }
 
 /// Queries our database for paths to remove.
 func getPathsToRemove(pkgKeys: [String]) throws -> [String] {
-    var pathsToRemove = [String]()
-    let keyList = quoteAndJoin(pkgKeys)
+    // keys that aren't numbers can't match anything in the database
+    let numericKeys = pkgKeys.compactMap { Int($0) }
+    let keyList = placeholderList(count: numericKeys.count)
     let selectedPkgs = "SELECT DISTINCT path_key FROM pkgs_paths WHERE pkg_key IN " + keyList
     let otherPkgs = "SELECT DISTINCT path_key FROM pkgs_paths WHERE pkg_key NOT IN " + keyList
     let combinedQuerySQL = """
@@ -382,29 +502,38 @@ func getPathsToRemove(pkgKeys: [String]) throws -> [String] {
 
     let connection = try SQL3Connection(pkgDBPath())
     let query = try SQL3Statement(connection: connection, SQLString: combinedQuerySQL)
-    while query.step() == SQL3Status.row {
-        pathsToRemove.append(query.text(column: 0))
+    for (index, key) in numericKeys.enumerated() {
+        try query.bindInt64(key, position: Int32(index + 1))
     }
-    return pathsToRemove
+    return try firstColumnOfEveryRow(of: query, connection: connection)
 }
 
+/// Deletes the rows with the given pkg_key from one of our tables
+private func deleteRows(from table: String, pkgKey: Int, connection: SQL3Connection) throws {
+    let statement = try SQL3Statement(
+        connection: connection,
+        SQLString: "DELETE FROM \(table) WHERE pkg_key = ?"
+    )
+    try statement.bindInt64(pkgKey, position: 1)
+    if statement.step() != SQL3Status.done {
+        throw MunkiError("Could not delete pkg_key \(pkgKey) from \(table): \(connection.errorMessage())")
+    }
+}
+
+/// Removes a package's data from the pkgs_paths and pkgs tables.
+/// Either both are removed or, if there's an error, neither is.
 func deletePkgKeyFromDB(connection: SQL3Connection, pkgKey: Int) throws {
-    let pkgsPathsDelete = try SQL3Statement(
-        connection: connection,
-        SQLString: "DELETE FROM pkgs_paths WHERE pkg_key = ?"
-    )
-    try pkgsPathsDelete.bindInt64(pkgKey, position: 1)
-    if pkgsPathsDelete.step() != SQL3Status.done {
-        // maybe print an error or warning?
+    // a savepoint (unlike BEGIN) is safe even if the caller already has a transaction open
+    try connection.execute("SAVEPOINT delete_pkg_key")
+    do {
+        try deleteRows(from: "pkgs_paths", pkgKey: pkgKey, connection: connection)
+        try deleteRows(from: "pkgs", pkgKey: pkgKey, connection: connection)
+    } catch {
+        try? connection.execute("ROLLBACK TO delete_pkg_key")
+        try? connection.execute("RELEASE delete_pkg_key")
+        throw error
     }
-    let pkgsDelete = try SQL3Statement(
-        connection: connection,
-        SQLString: "DELETE FROM pkgs WHERE pkg_key = ?"
-    )
-    try pkgsDelete.bindInt64(pkgKey, position: 1)
-    if pkgsDelete.step() != SQL3Status.done {
-        // maybe print an error or warning?
-    }
+    try connection.execute("RELEASE delete_pkg_key")
 }
 
 /// Removes info about pkgid from Apple's pkgutil database
@@ -421,34 +550,52 @@ func forgetPkgFromAppleDB(_ pkgid: String) {
 
 /// Removes receipt data from our internal package database,
 /// and optionally Apple's package database.
-func removePkgReceipts(pkgKeys: [String], updateApplePkgDB: Bool = true) throws {
+/// Every package is also removed from Apple's database, even if we can't remove it from ours.
+/// If anything can't be removed from our database, the other work is still done,
+/// and an error listing the problems is thrown at the end.
+/// - Parameter forget: removes a package from Apple's database; tests can replace this
+func removePkgReceipts(
+    pkgKeys: [String],
+    updateApplePkgDB: Bool = true,
+    forget: (String) -> Void = forgetPkgFromAppleDB
+) throws {
     let taskCount = pkgKeys.count
 
     display.minorStatus("Removing receipt info")
     displayPercentDone(current: 0, maximum: taskCount)
     var taskIndex = 0
+    var failures = [String]()
     let connection = try SQL3Connection(pkgDBPath())
 
     for pkgKey in pkgKeys {
         taskIndex += 1
+        defer { displayPercentDone(current: taskIndex, maximum: taskCount) }
         guard let intPkgKey = Int(pkgKey) else {
             continue
         }
-        var pkgid = ""
         let query = try SQL3Statement(
             connection: connection,
             SQLString: "SELECT pkgid FROM pkgs WHERE pkg_key = ?"
         )
         try query.bindInt64(intPkgKey, position: 1)
-        if query.step() == SQL3Status.row {
-            pkgid = query.text(column: 0)
+        let queryResult = query.step()
+        if queryResult == SQL3Status.row {
+            let pkgid = query.text(column: 0)
             display.detail("Removing package data from internal database...")
-            try deletePkgKeyFromDB(connection: connection, pkgKey: intPkgKey)
-            if updateApplePkgDB {
-                forgetPkgFromAppleDB(pkgid)
+            do {
+                try deletePkgKeyFromDB(connection: connection, pkgKey: intPkgKey)
+            } catch {
+                display.error("Could not remove receipt data for \(pkgid) from internal database: \(error)")
+                failures.append(pkgid)
             }
+            // The package is gone, so forget it even if we couldn't update our own database
+            if updateApplePkgDB {
+                forget(pkgid)
+            }
+        } else if queryResult != SQL3Status.done {
+            display.error("Could not look up pkg_key \(pkgKey) in internal database: \(connection.errorMessage())")
+            failures.append("pkg_key \(pkgKey)")
         }
-        displayPercentDone(current: taskIndex, maximum: taskCount)
     }
     // now remove orphaned paths from DB
     let statement = try SQL3Statement(
@@ -456,10 +603,52 @@ func removePkgReceipts(pkgKeys: [String], updateApplePkgDB: Bool = true) throws 
         SQLString: "DELETE FROM paths WHERE path_key NOT IN (SELECT DISTINCT path_key FROM pkgs_paths)"
     )
     if statement.step() != SQL3Status.done {
-        // maybe print an error or warning?
-        // Not really fatal, we just have some extra paths hanging around
+        display.error("Could not remove orphaned paths from internal database: \(connection.errorMessage())")
+        failures.append("orphaned paths")
     }
     displayPercentDone(current: taskCount, maximum: taskCount)
+    if !failures.isEmpty {
+        throw MunkiError("Could not remove receipt data for: \(failures.joined(separator: ", "))")
+    }
+}
+
+/// Deletes our internal package database and its log files.
+/// shouldRebuildReceiptDB() is true when the database is missing, so the next call to
+/// removePackages builds a new one.
+func removeReceiptDB() {
+    let filemanager = FileManager.default
+    let dbPath = pkgDBPath()
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let path = dbPath + suffix
+        if filemanager.fileExists(atPath: path) {
+            do {
+                try filemanager.removeItem(atPath: path)
+            } catch {
+                display.warning("Could not remove \(path): \(error)")
+            }
+        }
+    }
+}
+
+/// Removes receipt data for the packages from our internal package database, and optionally
+/// from Apple's. If there are any problems with our database, we can't trust what is left in
+/// it, so it is deleted and will be rebuilt the next time it's needed.
+/// Returns true if all the receipt data was removed without problems.
+@discardableResult
+func removeReceiptData(
+    pkgKeys: [String],
+    updateApplePkgDB: Bool = true,
+    forget: (String) -> Void = forgetPkgFromAppleDB
+) -> Bool {
+    do {
+        try removePkgReceipts(pkgKeys: pkgKeys, updateApplePkgDB: updateApplePkgDB, forget: forget)
+        return true
+    } catch {
+        display.error("Failed to remove pkg receipts: \(error)")
+        display.warning("Discarding the internal package database; it will be rebuilt when it's next needed.")
+        removeReceiptDB()
+        return false
+    }
 }
 
 /// Check the path to see if it's inside a bundle.
@@ -629,11 +818,7 @@ func removePackages(
             pathsToRemove: pathsToRemove, forceDeleteBundles: forceDeleteBundles
         )
         if !noRemoveReceipts {
-            do {
-                try removePkgReceipts(pkgKeys: pkgKeys, updateApplePkgDB: !noUpdateApplePkgDB)
-            } catch {
-                display.error("Failed to remove pkg receipts: \(error)")
-            }
+            removeReceiptData(pkgKeys: pkgKeys, updateApplePkgDB: !noUpdateApplePkgDB)
         }
         if display.munkistatusoutput {
             munkiStatusEnableStopButton()
