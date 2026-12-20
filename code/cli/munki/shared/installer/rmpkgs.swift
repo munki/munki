@@ -686,7 +686,7 @@ func removeFilesystemItems(pathsToRemove: [String], forceDeleteBundles: Bool) {
     displayPercentDone(current: itemIndex, maximum: itemCount)
     for item in pathsToRemove.sorted().reversed() {
         itemIndex += 1
-        if itemIndex % 100 == 0  {
+        if itemIndex % 100 == 0 {
             displayPercentDone(current: itemIndex, maximum: itemCount)
         }
         let pathToRemove = "/" + item
