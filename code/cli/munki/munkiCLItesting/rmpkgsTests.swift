@@ -96,7 +96,7 @@ private final class ScratchReceiptDB {
     }
 }
 
-// These tests share the pkgDBPathOverride global, so they can't run in parallel
+/// These tests share the pkgDBPathOverride global, so they can't run in parallel
 @Suite(.serialized)
 struct receiptDatabaseTests {
     @Test func insertedPackageCanBeFoundByPkgid() throws {
@@ -143,7 +143,7 @@ struct receiptDatabaseTests {
         let db = try ScratchReceiptDB()
         try db.add("com.example.pkgA", files: ["a", "dir", "dir/b"])
         let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
-        #expect(Set(try getPathsToRemove(pkgKeys: keys)) == ["a", "dir", "dir/b"])
+        #expect(try Set(getPathsToRemove(pkgKeys: keys)) == ["a", "dir", "dir/b"])
     }
 
     @Test func installLocationIsPrependedToPaths() throws {
@@ -158,7 +158,7 @@ struct receiptDatabaseTests {
         let files = ["Applications/My App.app", "Applications/Bob's \"Tool\".app", "Library/Café – 日本語 😀/file"]
         try db.add("com.example.pkgA", files: files)
         let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgA"])
-        #expect(Set(try getPathsToRemove(pkgKeys: keys)) == Set(files))
+        #expect(try Set(getPathsToRemove(pkgKeys: keys)) == Set(files))
     }
 
     @Test func emptyFileEntriesAreSkipped() throws {
@@ -534,8 +534,8 @@ struct receiptDatabaseTests {
 
 private struct ImportFailure: Error {}
 
-// Part of receiptDatabaseTests, because these tests also use pkgDBPathOverride and
-// serialization only applies to tests in the same suite
+/// Part of receiptDatabaseTests, because these tests also use pkgDBPathOverride and
+/// serialization only applies to tests in the same suite
 extension receiptDatabaseTests {
     /// A scratch directory with a receipt database path inside it
     private final class Scratch {
@@ -826,7 +826,9 @@ struct forEachFileListTests {
 
     @Test func aFailedListingIsThrown() async throws {
         let failing: (String) async throws -> [String] = { pkgid in
-            if pkgid == "p5" { throw ListingFailure() }
+            if pkgid == "p5" {
+                throw ListingFailure()
+            }
             try await Task.sleep(nanoseconds: 5_000_000)
             return ["file-of-\(pkgid)"]
         }
@@ -848,4 +850,3 @@ struct forEachFileListTests {
         #expect(handled == [0, 1, 2])
     }
 }
-
