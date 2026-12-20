@@ -76,6 +76,10 @@ class DisplayAndLog: MunkiLogger {
     /// can't override "standard", can't use "default", so...
     static let main = DisplayAndLog(logname: MAIN_LOG_NAME)
 
+    /// If true, errors and warnings are also copied to errors.log/warnings.log
+    /// and added to the run report. Always true for the main log.
+    let copiesToReport: Bool
+
     var verbose: Int {
         DisplayOptions.verbose
     }
@@ -84,18 +88,23 @@ class DisplayAndLog: MunkiLogger {
         DisplayOptions.munkistatusoutput
     }
 
+    init(logname: String, copiesToReport: Bool = false) {
+        self.copiesToReport = copiesToReport || (logname == MAIN_LOG_NAME)
+        super.init(logname: logname)
+    }
+
     /// Prints error message to stderr and the log
     override func error(_ message: String) {
         let errorMsg = "ERROR: \(message)"
         if verbose > 0 {
             printStderr(errorMsg)
         }
-        if logname == MAIN_LOG_NAME {
+        if copiesToReport {
             // also log to our special errors log and add to report
             munkiLog(errorMsg, logFile: "errors.log")
             Report.shared.add(string: errorMsg, to: "Errors")
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.error(message)
     }
 
@@ -105,12 +114,12 @@ class DisplayAndLog: MunkiLogger {
         if verbose > 0 {
             printStderr(warningMsg)
         }
-        if logname == MAIN_LOG_NAME {
+        if copiesToReport {
             // also log to our special warnings log and add to report
             munkiLog(warningMsg, logFile: "warnings.log")
             Report.shared.add(string: warningMsg, to: "Warnings")
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.warning(message)
     }
 
@@ -131,7 +140,7 @@ class DisplayAndLog: MunkiLogger {
             }
             fflush(stdout)
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.notice(message)
     }
 
@@ -150,7 +159,7 @@ class DisplayAndLog: MunkiLogger {
             }
             fflush(stdout)
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.notice("    \(message)")
     }
 
@@ -161,7 +170,7 @@ class DisplayAndLog: MunkiLogger {
             print("    \(message)")
             fflush(stdout)
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.info(message)
     }
 
@@ -173,7 +182,7 @@ class DisplayAndLog: MunkiLogger {
             print("    \(message)")
             fflush(stdout)
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.detail(message)
     }
 
@@ -190,7 +199,7 @@ class DisplayAndLog: MunkiLogger {
             print("    \(message)")
             fflush(stdout)
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.debug1(message)
     }
 
@@ -200,7 +209,7 @@ class DisplayAndLog: MunkiLogger {
             print("    \(message)")
             fflush(stdout)
         }
-        // let the superclass handle logging to the main log
+        // let the superclass handle writing to the log
         super.debug2(message)
     }
 }

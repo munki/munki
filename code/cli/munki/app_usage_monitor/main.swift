@@ -19,7 +19,9 @@
 
 import AppKit
 import Foundation
+import OSLog
 
+private let logger = Logger(subsystem: "com.googlecode.munki.app_usage_monitor", category: "")
 private let DEBUG = false
 private let APPUSAGED_SOCKET = "/var/run/appusaged"
 
@@ -59,9 +61,8 @@ class AppUsageClient {
     /// Send a request and return the result
     func process(_ request: PlistDict) throws -> String {
         try connect()
-        let result = try sendRequest(request)
-        disconnect()
-        return result
+        defer { disconnect() }
+        return try sendRequest(request)
     }
 }
 
@@ -70,6 +71,9 @@ class NotificationHandler: NSObject {
     let usage = AppUsageClient()
     let wsNotificationCenter = NSWorkspace.shared.notificationCenter
     let distributedNotificationCenter = DistributedNotificationCenter.default()
+    private var lastLoggedError = ""
+    /// app path -> version; refreshed on launch events so in-place updates are picked up
+    private var versionCache = [String: String]()
 
     override init() {
         super.init()
@@ -91,7 +95,7 @@ class NotificationHandler: NSObject {
             name: NSWorkspace.didTerminateApplicationNotification,
             object: nil
         )
-        wsNotificationCenter.addObserver(
+        distributedNotificationCenter.addObserver(
             self,
             selector: #selector(requestedItemForInstall(_:)),
             name: NSNotification.Name("com.googlecode.munki.managedsoftwareupdate.installrequest"),
@@ -108,11 +112,12 @@ class NotificationHandler: NSObject {
     /// Returns a dict with info about an application.
     /// Args:
     ///     appObject: NSRunningApplication object
+    ///     refreshVersion: if true, re-read the version from disk instead of using the cache
     /// Returns:
     ///     appDict: ["bundle_id": str,
     ///               "path": str,
     ///               "version": str]
-    func getInfoDictForApp(_ appObject: NSRunningApplication) -> [String: String] {
+    func getInfoDictForApp(_ appObject: NSRunningApplication, refreshVersion: Bool = false) -> [String: String] {
         var bundleID = ""
         var appPath = ""
         var appVersion = "0"
@@ -126,29 +131,52 @@ class NotificationHandler: NSObject {
             // use the base filename
             bundleID = (appPath as NSString).lastPathComponent
         }
-        if !appPath.isEmpty,
-           // try to get the version from the bundle's plist
-           let appInfoPlist = NSDictionary(
-               contentsOfFile: (appPath as NSString).appendingPathComponent("Contents/Info.plist")
-           ) as? PlistDict
-        {
-            appVersion = appInfoPlist["CFBundleShortVersionString"] as? String ?? appInfoPlist["CFBundleVersion"] as? String ?? "0"
+        if !appPath.isEmpty {
+            if !refreshVersion, let cachedVersion = versionCache[appPath] {
+                appVersion = cachedVersion
+            } else if let appInfoPlist = NSDictionary(
+                // try to get the version from the bundle's plist
+                contentsOfFile: (appPath as NSString).appendingPathComponent("Contents/Info.plist")
+            ) as? PlistDict {
+                appVersion = appInfoPlist["CFBundleShortVersionString"] as? String ?? appInfoPlist["CFBundleVersion"] as? String ?? "0"
+                versionCache[appPath] = appVersion
+            }
         }
         return ["bundle_id": bundleID,
                 "path": appPath,
                 "version": appVersion]
     }
 
+    /// Send a request to appusaged; log failures, but don't repeat the same message
+    private func send(_ request: PlistDict) {
+        var failure: String?
+        do {
+            let result = try usage.process(request)
+            if !result.hasPrefix("OK") {
+                failure = result
+            }
+        } catch {
+            failure = "\(error)"
+        }
+        if let failure {
+            // appusaged being down would otherwise log on every app switch
+            if failure != lastLoggedError {
+                logger.error("\(failure, privacy: .public)")
+                lastLoggedError = failure
+            }
+        } else if !lastLoggedError.isEmpty {
+            logger.notice("Communication with appusaged restored")
+            lastLoggedError = ""
+        }
+    }
+
     func process(event: String, notification: NSNotification) {
         if let appObject = notification.userInfo?["NSWorkspaceApplicationKey"] as? NSRunningApplication {
-            let appDict = getInfoDictForApp(appObject)
-            _ = try? usage.process(
+            let appDict = getInfoDictForApp(appObject, refreshVersion: event == "launch")
+            send(
                 ["event": event,
                  "app_dict": appDict]
             )
-            // TODO: report result?
-            // TODO: handle errors during usage.process (log them?)
-            // (Note: Python version does nothing with result or errors)
         }
     }
 
@@ -169,29 +197,29 @@ class NotificationHandler: NSObject {
 
     /// Handle com.googlecode.munki.managedsoftwareupdate.installrequest
     @objc func requestedItemForInstall(_ notification: NSNotification) {
-        if let installInfo = notification.userInfo as? [String: String] {
-            _ = try? usage.process(
-                ["event": installInfo["event"] ?? "unknown",
-                 "name": installInfo["name"] ?? "unknown",
-                 "version": installInfo["version"] ?? "unknown"]
-            )
-            // TODO: report result?
-            // TODO: handle errors during usage.process (log them?)
-            // (Note: Python version does nothing with result or errors)
+        guard let installInfo = notification.userInfo as? [String: String],
+              let event = installInfo["event"], !event.isEmpty,
+              let name = installInfo["name"], !name.isEmpty
+        else {
+            logger.warning("Ignoring malformed install request notification")
+            return
         }
+        send(
+            ["event": event,
+             "name": name,
+             "version": installInfo["version"] ?? "0"]
+        )
     }
 }
 
 func main() {
+    logger.notice("app_usage_monitor started (pid \(ProcessInfo.processInfo.processIdentifier))")
     // Initialize our handler object and let NSWorkspace's notification center
     // know we are interested in notifications
     let handler = NotificationHandler()
     withExtendedLifetime(handler) {
-        while true {
-            // listen for notifications forever
-            // give time to the runloop so we can actually get notifications
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-        }
+        // listen for notifications forever
+        RunLoop.main.run()
     }
 }
 

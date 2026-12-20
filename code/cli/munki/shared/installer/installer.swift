@@ -499,7 +499,15 @@ func uninstallItem(_ item: PlistDict) async -> (Int, Bool) {
     var retcode = 0
     switch uninstallMethod {
     case "removepackages":
-        if let packages = item["packages"] as? [String] {
+        if let packages = item["packages"] as? [String],
+           !packages.isEmpty
+        {
+            if packages.count == 1 {
+                munkiLog("Removing package: \(packages[0])")
+            } else {
+                munkiLog("Removing packages: \(packages.joined(separator: ", "))")
+            }
+            munkiLog("    Details in removepackages.log.")
             retcode = await removePackages(packages)
             if retcode == 0 {
                 munkiLog("Uninstall of \(displayName) was successful.")

@@ -88,3 +88,98 @@ struct checkOutputTests {
         }
     }
 }
+
+/// These check that we never return before everything the process wrote has been read.
+/// A process that has exited can still have output waiting in its pipes.
+struct outputCompletenessTests {
+    /// writes 600,000 bytes to stdout and 400,000 to stderr, then exits immediately
+    let bigOutputScript = "head -c 600000 /dev/zero | tr '\\0' 'o'; head -c 400000 /dev/zero | tr '\\0' 'e' >&2"
+    /// exits right away, but leaves a background process holding stdout and stderr open for 3 seconds
+    let lingeringChildScript = "echo first; (sleep 3; echo late) & echo second"
+
+    /// exits right away, but a background process writes more output 0.4 seconds later,
+    /// which is within the time we're willing to wait for the pipes to close
+    let lateWriterScript = "echo first; (sleep 0.4; echo late) & echo second"
+
+    @Test func runCLIWaitsForOutputWrittenAfterTheProcessExits() {
+        let results = runCLI("/bin/sh", arguments: ["-c", lateWriterScript])
+        #expect(results.output.contains("first"))
+        #expect(results.output.contains("second"))
+        #expect(results.output.contains("late"))
+        #expect(results.outputComplete)
+    }
+
+    @Test func runCliAsyncWaitsForOutputWrittenAfterTheProcessExits() async {
+        let results = await runCliAsync("/bin/sh", arguments: ["-c", lateWriterScript])
+        #expect(results.output.contains("late"))
+        #expect(results.outputComplete)
+    }
+
+    @Test func runCliAsyncWithTimeoutWaitsForOutputWrittenAfterTheProcessExits() async throws {
+        let results = try await runCliAsync("/bin/sh", arguments: ["-c", lateWriterScript], timeout: 30)
+        #expect(results.output.contains("late"))
+        #expect(results.outputComplete)
+    }
+
+    @Test func resultsAreCompleteByDefault() {
+        #expect(CLIResults().outputComplete)
+    }
+
+    @Test func runCLIKeepsAllOfLargeOutputOnBothStreams() {
+        for _ in 0 ..< 40 {
+            let results = runCLI("/bin/sh", arguments: ["-c", bigOutputScript])
+            #expect(results.output.utf8.count == 600_000)
+            #expect(results.error.utf8.count == 400_000)
+            #expect(results.outputComplete)
+            #expect(results.exitcode == 0)
+        }
+    }
+
+    @Test func runCliAsyncKeepsAllOfLargeOutputOnBothStreams() async {
+        for _ in 0 ..< 40 {
+            let results = await runCliAsync("/bin/sh", arguments: ["-c", bigOutputScript])
+            #expect(results.output.utf8.count == 600_000)
+            #expect(results.error.utf8.count == 400_000)
+            #expect(results.outputComplete)
+            #expect(results.exitcode == 0)
+        }
+    }
+
+    @Test func runCliAsyncWithTimeoutKeepsAllOfLargeOutputOnBothStreams() async throws {
+        for _ in 0 ..< 40 {
+            let results = try await runCliAsync("/bin/sh", arguments: ["-c", bigOutputScript], timeout: 30)
+            #expect(results.output.utf8.count == 600_000)
+            #expect(results.error.utf8.count == 400_000)
+            #expect(results.outputComplete)
+        }
+    }
+
+    @Test func runCLIFlagsOutputAsIncompleteWhenABackgroundProcessKeepsThePipesOpen() {
+        let results = runCLI("/bin/sh", arguments: ["-c", lingeringChildScript])
+        #expect(results.exitcode == 0)
+        #expect(results.output.contains("first"))
+        #expect(results.output.contains("second"))
+        #expect(!results.output.contains("late"))
+        #expect(!results.outputComplete)
+    }
+
+    @Test func runCliAsyncFlagsOutputAsIncompleteWhenABackgroundProcessKeepsThePipesOpen() async {
+        let results = await runCliAsync("/bin/sh", arguments: ["-c", lingeringChildScript])
+        #expect(results.exitcode == 0)
+        #expect(results.output.contains("first"))
+        #expect(!results.output.contains("late"))
+        #expect(!results.outputComplete)
+    }
+
+    @Test func runCliAsyncWithTimeoutFlagsOutputAsIncompleteWhenABackgroundProcessKeepsThePipesOpen() async throws {
+        let results = try await runCliAsync("/bin/sh", arguments: ["-c", lingeringChildScript], timeout: 30)
+        #expect(results.exitcode == 0)
+        #expect(!results.outputComplete)
+    }
+
+    @Test func ordinaryCommandsAreFlaggedComplete() async {
+        #expect(runCLI("/bin/echo", arguments: ["hello"]).outputComplete)
+        #expect(await runCliAsync("/bin/echo", arguments: ["hello"]).outputComplete)
+    }
+}
+
