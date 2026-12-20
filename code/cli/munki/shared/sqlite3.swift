@@ -80,6 +80,9 @@ class SQL3Statement {
     }
 
     func prepare(_ str: String) throws {
+        // if this statement was already prepared, release the old one instead of leaking it.
+        // Any error finalize reports belongs to the old statement's last step, not to this call.
+        try? finalize()
         let resultcode = sqlite3_prepare_v2(conn.db, str, -1, &statement, nil)
         if resultcode != SQLITE_OK {
             throw SQL3Error("Could not prepare statement: \(conn.errorMessage())", code: resultcode)

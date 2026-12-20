@@ -199,3 +199,58 @@ struct sqlite3ReadOnlyTests {
     }
 }
 
+struct sqlite3StatementTests {
+    private func makeDatabase() throws -> (directory: String, path: String) {
+        let directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("sqlite3Tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let path = (directory as NSString).appendingPathComponent("test.sqlite")
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        try conn.execute("CREATE TABLE items (name TEXT)")
+        try conn.execute("INSERT INTO items VALUES ('one'), ('two'), ('three')")
+        return (directory, path)
+    }
+
+    @Test func preparingAgainUsesTheNewQuery() throws {
+        let (directory, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn)
+        try statement.prepare("SELECT 1")
+        try statement.prepare("SELECT 2")
+        #expect(statement.step() == SQL3Status.row)
+        #expect(statement.int64(column: 0) == 2)
+    }
+
+    @Test func preparingAgainReleasesTheOldStatement() throws {
+        let (directory, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let reader = try SQL3Connection(path)
+        defer { try? reader.close() }
+        let statement = try SQL3Statement(connection: reader, SQLString: "SELECT name FROM items")
+        // stepping into the result set leaves a read lock on the database file
+        #expect(statement.step() == SQL3Status.row)
+        try statement.prepare("SELECT 1")
+
+        // the first statement is gone, so its lock is too. If it had leaked, this write
+        // would wait out the busy timeout and fail.
+        let writer = try SQL3Connection(path)
+        defer { try? writer.close() }
+        try writer.execute("INSERT INTO items VALUES ('four')")
+    }
+
+    @Test func failedPrepareAfterSuccessfulPrepareLeavesStatementUnprepared() throws {
+        let (directory, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn, SQLString: "SELECT name FROM items")
+        #expect(throws: SQL3Error.self) {
+            try statement.prepare("SELECT * FROM no_such_table")
+        }
+        #expect(statement.statement == nil)
+    }
+}
+
