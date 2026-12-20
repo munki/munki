@@ -350,6 +350,11 @@ func initReceiptDB(forcerebuild: Bool = false) async throws {
 /// because shouldRebuildReceiptDB() trusts a database that is newer than the install
 /// history, and a half-built one would look new. Trusting a database that's missing packages
 /// would mean treating files as unshared when another (unimported) package also installed them.
+///
+/// Note: this doesn't guard against two rebuilds running at the same time. Both would use the
+/// same temporary file, and the second would delete the first's work in progress. That's not a
+/// concern today because removepackages is run by one process at a time (managedsoftwareupdate
+/// runs it serially). If that ever changes, a lock file would be needed.
 func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) async throws {
     let filemanager = FileManager.default
     let tmpPath = path + ".building"
