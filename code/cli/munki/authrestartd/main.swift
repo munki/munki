@@ -101,6 +101,12 @@ class FDEUtil {
         }
         if task == "store_password" {
             // store a password for later fdesetup authrestart
+            //
+            // Any local user may do this, and it replaces whatever password was stored before.
+            // That's deliberate: the worst a caller can do is store a wrong password, which
+            // means we can't set up an authorized restart until the right one is stored again.
+            // Requiring the username to match the caller's uid wouldn't prevent that,
+            // because any caller can look up its own username.
             server.log("Store password request from uid: \(uid)")
             guard let password = request["password"] as? String else {
                 throw FDEUtilError(logAndReturn("No password in request"))
@@ -205,8 +211,8 @@ class AuthRestartRequestHandler {
 
         // try to parse it
         guard let request = try? readPlist(fromData: requestData) as? PlistDict else {
-            server.logError("Request is not a plist")
-            server.logError(String(decoding: requestData, as: UTF8.self))
+            // requests can contain a password, so log facts about the data and never its content
+            server.logError("Request is not a plist dictionary: \(describeUnusableRequest(requestData))")
             try? sendString("ERROR:Malformed request: not a plist\n")
             return
         }
@@ -258,7 +264,7 @@ class AuthRestartRequestHandler {
         if request is PlistDict {
             return (true, "")
         }
-        server.logError(String(describing: request))
+        // (not logging the request itself; it could contain a password)
         return (false, "Request is not a plist dictionary")
     }
 

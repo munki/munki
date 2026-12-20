@@ -102,3 +102,178 @@ struct reasonToRefuseStoringPasswordTests {
         #expect(reason(username: "x", supported: false)?.contains("support") == true)
     }
 }
+
+struct describeUnusableRequestTests {
+    /// A distinctive password. None of its 4-character pieces appear in ordinary plist text.
+    let secret = "Zq7vKm9RwXt4Hc2"
+
+    func request(secret: String? = nil, binary: Bool = false) throws -> Data {
+        let dict: PlistDict = ["task": "store_password", "username": "jsmith", "password": secret ?? self.secret]
+        return try PropertyListSerialization.data(
+            fromPropertyList: dict, format: binary ? .binary : .xml, options: 0
+        )
+    }
+
+    /// true if the description shows any 4-character piece of the secret, or the username
+    func leaks(_ description: String, secret: String? = nil) -> Bool {
+        let secret = secret ?? self.secret
+        let pieces = (0 ... (secret.count - 4)).map { start -> String in
+            let from = secret.index(secret.startIndex, offsetBy: start)
+            return String(secret[from ..< secret.index(from, offsetBy: 4)])
+        }
+        return pieces.contains { description.contains($0) } || description.contains("jsmith")
+    }
+
+    // MARK: nothing from the request is ever logged
+
+    @Test func noTruncationOfAnXMLRequestRevealsThePassword() throws {
+        let data = try request()
+        for length in 0 ... data.count {
+            let description = describeUnusableRequest(data.prefix(length))
+            #expect(!leaks(description), "leaked at \(length) bytes: \(description)")
+        }
+    }
+
+    @Test func noTruncationOfABinaryRequestRevealsThePassword() throws {
+        let data = try request(binary: true)
+        for length in 0 ... data.count {
+            let description = describeUnusableRequest(data.prefix(length))
+            #expect(!leaks(description), "leaked at \(length) bytes: \(description)")
+        }
+    }
+
+    @Test func aCompleteRequestDoesNotRevealThePasswordEither() throws {
+        #expect(!leaks(describeUnusableRequest(try request())))
+        #expect(!leaks(describeUnusableRequest(try request(binary: true))))
+    }
+
+    @Test func aPlistThatIsNotADictionaryDoesNotRevealThePassword() throws {
+        for format in [PropertyListSerialization.PropertyListFormat.xml, .binary] {
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: ["task", "store_password", secret], format: format, options: 0
+            )
+            let description = describeUnusableRequest(data)
+            #expect(!leaks(description))
+            #expect(description.contains("not a dictionary"))
+        }
+    }
+
+    @Test func nonPlistTextContainingThePasswordDoesNotRevealIt() {
+        let json = Data(#"{"task": "store_password", "password": "\#(secret)"}"#.utf8)
+        let description = describeUnusableRequest(json)
+        #expect(!leaks(description))
+        #expect(description.contains("not a plist"))
+    }
+
+    @Test func passwordsContainingXMLAndKeyTagsDoNotSmuggleTextIntoTheKeyList() throws {
+        let tricky = "Zq7v</key><key>LEAKEDKEY</key><string>Km9RwXt4"
+        let description = describeUnusableRequest(try request(secret: tricky).prefix(300))
+        #expect(!description.contains("LEAKEDKEY"))
+        #expect(!leaks(description, secret: "Zq7vKm9RwXt4"))
+    }
+
+    @Test func aTaskValueThatIsNotASimpleIdentifierIsNotShown() throws {
+        let dict: PlistDict = ["task": "store password; \(secret)"]
+        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+        let description = describeUnusableRequest(data)
+        #expect(!description.contains("task:"))
+        #expect(!leaks(description))
+    }
+
+    @Test func theParsersErrorMessageIsNotCopiedIntoTheDescription() {
+        // Foundation's message for this names the character it didn't expect
+        let description = describeUnusableRequest(Data("<?xml version=\"1.0\"?><plist><dict>Q#Zq7v".utf8))
+        #expect(!description.contains("Q#Zq7v"))
+        #expect(!description.contains("Unexpected"))
+        #expect(!description.contains("NSDebugDescription"))
+        #expect(description.contains("parser error"))
+    }
+
+    // MARK: it still tells you what you need to know
+
+    @Test func emptyDataIsJustASize() {
+        #expect(describeUnusableRequest(Data()) == "0 bytes")
+    }
+
+    @Test func sayHowManyBytes() throws {
+        let data = try request()
+        #expect(describeUnusableRequest(data).hasPrefix("\(data.count) bytes;"))
+    }
+
+    @Test func aCutOffXMLRequestIsRecognizedAsCutOff() throws {
+        let data = try request()
+        let description = describeUnusableRequest(data.prefix(data.count / 2))
+        #expect(description.contains("XML plist"))
+        #expect(description.contains("cut off"))
+        #expect(description.contains("parser error"))
+    }
+
+    @Test func aWholeXMLRequestIsRecognizedAsEndingProperly() throws {
+        let description = describeUnusableRequest(try request())
+        #expect(description.contains("ends with </plist>"))
+        #expect(!description.contains("cut off"))
+    }
+
+    @Test func keysAndTaskAreShownOnceTheyHaveArrived() throws {
+        let data = try request()
+        let text = String(decoding: data, as: UTF8.self)
+        // cut just after the task value; keys are sorted, so password comes first
+        let end = text.range(of: "</string>", range: text.range(of: "store_password")!.upperBound ..< text.endIndex)!.upperBound
+        let description = describeUnusableRequest(Data(text[..<end].utf8))
+        #expect(description.contains("keys seen: password, task"))
+        #expect(description.contains("task: store_password"))
+        #expect(!leaks(description))
+    }
+
+    @Test func aRequestCutOffInsideThePasswordShowsThePasswordKeyButNotTheTask() throws {
+        let data = try request()
+        let text = String(decoding: data, as: UTF8.self)
+        let start = text.range(of: secret)!.lowerBound
+        let cut = text.index(start, offsetBy: 5)
+        let description = describeUnusableRequest(Data(text[..<cut].utf8))
+        #expect(description.contains("keys seen: password"))
+        #expect(!description.contains("task:"))
+        #expect(!leaks(description))
+    }
+
+    @Test func aBinaryPlistIsRecognized() throws {
+        let description = describeUnusableRequest(try request(binary: true).prefix(20))
+        #expect(description.contains("binary plist"))
+        #expect(!description.contains("keys seen"))
+    }
+
+    @Test func dataThatIsNotUTF8IsRecognized() {
+        let description = describeUnusableRequest(Data([0xFF, 0xFE, 0xFD, 0x80, 0x81]))
+        #expect(description.contains("not valid UTF-8"))
+    }
+
+    @Test func aPlistThatIsNotADictionaryIsRecognized() throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: [1, 2, 3], format: .xml, options: 0)
+        let description = describeUnusableRequest(data)
+        #expect(description.contains("it's an array, not a dictionary"))
+        #expect(!description.contains("Optional"))
+    }
+
+    @Test func otherKindsOfPlistAreNamed() throws {
+        let string = try PropertyListSerialization.data(fromPropertyList: "hello", format: .xml, options: 0)
+        #expect(describeUnusableRequest(string).contains("it's a string, not a dictionary"))
+        let number = try PropertyListSerialization.data(fromPropertyList: 42, format: .xml, options: 0)
+        #expect(describeUnusableRequest(number).contains("it's a number, not a dictionary"))
+    }
+
+    @Test func aValidDictionaryIsDescribedAsOne() throws {
+        #expect(describeUnusableRequest(try request()).contains("parses as a plist dictionary"))
+    }
+
+    @Test func onlyTheFirstTwentyKeysAreListed() throws {
+        var dict = PlistDict()
+        for index in 0 ..< 30 {
+            dict["key\(String(format: "%02d", index))"] = "v"
+        }
+        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+        let description = describeUnusableRequest(data)
+        #expect(description.contains("key19"))
+        #expect(!description.contains("key20"))
+    }
+}
+
