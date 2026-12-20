@@ -58,7 +58,6 @@ struct SQL3Error: Error, CustomStringConvertible {
 /// How long (in milliseconds) to wait for a locked database before giving up
 let SQL3_BUSY_TIMEOUT_MS: Int32 = 2000
 
-let SQLITE_STATIC = unsafeBitCast(0, to: sqlite3_destructor_type.self)
 let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 /// Class wrapper for sqlite3 statements
@@ -150,7 +149,11 @@ class SQL3Statement {
     }
 }
 
-/// Class wrapper for sqlite3 connections
+/// Class wrapper for sqlite3 connections.
+/// Connections are opened with SQLITE_OPEN_NOMUTEX, so SQLite does no locking of its own:
+/// a connection (and the statements made from it) may be used from different threads over
+/// time, but never by more than one at the same time. Open a separate connection for
+/// each concurrent user.
 class SQL3Connection {
     var db: OpaquePointer?
 
