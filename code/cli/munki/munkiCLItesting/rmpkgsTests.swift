@@ -167,6 +167,62 @@ struct receiptDatabaseTests {
         #expect(try db.journalMode() == "wal")
     }
 
+    @Test func packageIdWithQuotesCanBeLookedUp() throws {
+        let db = try ScratchReceiptDB()
+        let tricky = "com.example.it\"s Bob's"
+        try db.add("com.example.pkgA", files: ["a"])
+        try db.add(tricky, files: ["tricky"])
+        let keys = try getPkgKeysFromPkgDB(pkgids: [tricky])
+        #expect(keys == ["2"])
+        #expect(try getPathsToRemove(pkgKeys: keys) == ["tricky"])
+    }
+
+    @Test func packageIdCannotInjectSQL() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try db.add("com.example.pkgB", files: ["b"])
+        // if this were pasted into the query, it would match every package
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["nope\") OR (\"1\"=\"1"]).isEmpty)
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["nope') OR ('1'='1"]).isEmpty)
+        #expect(try getPkgKeysFromPkgDB(pkgids: ["x\"); DROP TABLE pkgs; --"]).isEmpty)
+        #expect(try db.count("SELECT COUNT(*) FROM pkgs") == 2)
+    }
+
+    @Test func emptyPackageIdListFindsNothing() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try getPkgKeysFromPkgDB(pkgids: []).isEmpty)
+    }
+
+    @Test func emptyKeyListHasNothingToRemove() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try getPathsToRemove(pkgKeys: []).isEmpty)
+    }
+
+    @Test func keysThatAreNotNumbersMatchNothing() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try getPathsToRemove(pkgKeys: ["abc", "1 OR 1=1", ""]).isEmpty)
+    }
+
+    @Test func nonNumericKeysAreIgnoredAlongsideValidOnes() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try getPathsToRemove(pkgKeys: ["abc", "1"]) == ["a"])
+    }
+
+    @Test func manyPackageIdsCanBeLookedUpAtOnce() throws {
+        let db = try ScratchReceiptDB()
+        for index in 0 ..< 50 {
+            try db.add("com.example.pkg\(index)", files: ["f\(index)"])
+        }
+        let ids = (0 ..< 50).map { "com.example.pkg\($0)" } + ["com.example.missing"]
+        let keys = try getPkgKeysFromPkgDB(pkgids: ids)
+        #expect(keys.count == 50)
+        #expect(try getPathsToRemove(pkgKeys: keys).count == 50)
+    }
+
     @Test func removingReceiptsForgetsThePackageAndItsOrphanedPaths() throws {
         let db = try ScratchReceiptDB()
         try db.add("com.example.pkgA", files: ["opt", "opt/shared", "opt/onlyA"])

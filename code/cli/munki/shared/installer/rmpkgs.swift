@@ -379,19 +379,24 @@ func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) 
     }
 }
 
-/// Prepares a list of values for use in a SQL query
-func quoteAndJoin(_ stringList: [String]) -> String {
-    let quotedStrings = stringList.map { "\"\($0)\"" }
-    return "(" + quotedStrings.joined(separator: ",") + ")"
+/// Returns the placeholders for a list of `count` values to be used in a SQL "IN" clause,
+/// like "(?1, ?2, ?3)". The values are bound to the statement by position, starting at 1,
+/// so they never have to be quoted or escaped, and the same list can be used more than once
+/// in a query without binding the values again.
+func placeholderList(count: Int) -> String {
+    return "(" + (0 ..< count).map { "?\($0 + 1)" }.joined(separator: ", ") + ")"
 }
 
 /// Given a list of package ids, returns
 /// a list of pkg_keys from the pkgs table in our database.
 func getPkgKeysFromPkgDB(pkgids: [String]) throws -> [String] {
     var keys = [String]()
-    let sqlString = "SELECT pkg_key FROM pkgs WHERE pkgid IN " + quoteAndJoin(pkgids)
+    let sqlString = "SELECT pkg_key FROM pkgs WHERE pkgid IN " + placeholderList(count: pkgids.count)
     let connection = try SQL3Connection(pkgDBPath())
     let query = try SQL3Statement(connection: connection, SQLString: sqlString)
+    for (index, pkgid) in pkgids.enumerated() {
+        try query.bindText(pkgid, position: Int32(index + 1))
+    }
     while query.step() == SQL3Status.row {
         keys.append(query.text(column: 0))
     }
@@ -401,7 +406,9 @@ func getPkgKeysFromPkgDB(pkgids: [String]) throws -> [String] {
 /// Queries our database for paths to remove.
 func getPathsToRemove(pkgKeys: [String]) throws -> [String] {
     var pathsToRemove = [String]()
-    let keyList = quoteAndJoin(pkgKeys)
+    // keys that aren't numbers can't match anything in the database
+    let numericKeys = pkgKeys.compactMap { Int($0) }
+    let keyList = placeholderList(count: numericKeys.count)
     let selectedPkgs = "SELECT DISTINCT path_key FROM pkgs_paths WHERE pkg_key IN " + keyList
     let otherPkgs = "SELECT DISTINCT path_key FROM pkgs_paths WHERE pkg_key NOT IN " + keyList
     let combinedQuerySQL = """
@@ -411,6 +418,9 @@ func getPathsToRemove(pkgKeys: [String]) throws -> [String] {
 
     let connection = try SQL3Connection(pkgDBPath())
     let query = try SQL3Statement(connection: connection, SQLString: combinedQuerySQL)
+    for (index, key) in numericKeys.enumerated() {
+        try query.bindInt64(key, position: Int32(index + 1))
+    }
     while query.step() == SQL3Status.row {
         pathsToRemove.append(query.text(column: 0))
     }
