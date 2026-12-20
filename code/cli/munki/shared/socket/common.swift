@@ -136,6 +136,53 @@ class UNIXDomainSocket {
         return Data(buffer[..<bytesRead])
     }
 
+    /// Reads one request from the socket.
+    ///
+    /// A single read() may return only part of a request, and clients don't close their end of
+    /// the connection after sending (they wait for our reply), so we can't wait for end-of-file
+    /// either. Instead we keep reading until `isComplete` says what we have is a whole request,
+    /// the connection fails or closes, we've read `maxsize` bytes, or `timeout` seconds have
+    /// elapsed. The timeout is for the whole request, not for each read.
+    ///
+    /// If some data was received before a failure, a timeout or the size limit, it's returned
+    /// (and `isComplete` is false for it) so the caller can respond to what it got. If nothing
+    /// was received, this throws: UNIXDomainSocketError.timeoutError for a timeout, otherwise
+    /// the error from the failed read.
+    /// - Parameters:
+    ///   - isComplete: returns true if the data received so far is a complete request
+    ///   - onReadError: called with the error if a read fails after some data was received
+    func readRequest(
+        maxsize: Int,
+        timeout: Int,
+        isComplete: (Data) -> Bool,
+        onReadError: (Error) -> Void = { _ in }
+    ) throws -> Data {
+        var data = Data()
+        let deadline = Date().addingTimeInterval(Double(timeout))
+        while data.count < maxsize {
+            let remaining = Int(deadline.timeIntervalSinceNow.rounded(.up))
+            if remaining <= 0 {
+                if data.isEmpty {
+                    throw UNIXDomainSocketError.timeoutError
+                }
+                break
+            }
+            do {
+                try data.append(read(maxsize: maxsize - data.count, timeout: remaining))
+            } catch {
+                if data.isEmpty {
+                    throw error
+                }
+                onReadError(error)
+                break
+            }
+            if isComplete(data) {
+                break
+            }
+        }
+        return data
+    }
+
     func readString(maxsize: Int = 1024, timeout: Int = 0) throws -> String {
         let data = try read(maxsize: maxsize, timeout: timeout)
         if let str = String(data: data, encoding: .utf8) {

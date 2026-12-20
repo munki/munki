@@ -127,39 +127,16 @@ class AppUsageServerRequestHandler {
         }
     }
 
-    /// Reads a request from the connected socket.
-    ///
-    /// A single read() may return only part of the request, and clients don't close
-    /// their end of the connection after sending (they wait for our reply), so we
-    /// keep reading until the data parses as a plist, the connection fails, we've
-    /// read `maxsize` bytes, or `timeout` seconds have elapsed overall.
-    /// If some data was received before a failure or timeout, it's returned so the
-    /// caller can report a more accurate error; if nothing was received, throws.
+    /// Reads a request from the connected socket; see UNIXDomainSocket.readRequest().
+    /// A request is complete when it parses as a plist.
     func readData(maxsize: Int = 1024, timeout: Int = 10) throws -> Data {
-        var data = Data()
-        let deadline = Date().addingTimeInterval(Double(timeout))
-        while data.count < maxsize {
-            let remaining = Int(deadline.timeIntervalSinceNow.rounded(.up))
-            if remaining <= 0 {
-                if data.isEmpty {
-                    throw UNIXDomainSocketError.timeoutError
-                }
-                break
-            }
-            do {
-                try data.append(clientSocket.read(maxsize: maxsize - data.count, timeout: remaining))
-            } catch {
-                server.logError("Error reading from socket or connection closed: \(error)")
-                if data.isEmpty {
-                    throw error
-                }
-                break
-            }
-            server.debugLog("Received: \(data.count) bytes so far")
-            if (try? readPlist(fromData: data)) != nil {
-                break
-            }
-        }
+        let data = try clientSocket.readRequest(
+            maxsize: maxsize,
+            timeout: timeout,
+            isComplete: { (try? readPlist(fromData: $0)) != nil },
+            onReadError: { server.logError("Error reading from socket or connection closed: \($0)") }
+        )
+        server.debugLog("Received: \(data.count) bytes")
         return data
     }
 

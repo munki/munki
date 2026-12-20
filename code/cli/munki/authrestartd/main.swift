@@ -23,6 +23,8 @@ import Foundation
 private let DEBUG = false
 private let APPNAME = "authrestartd"
 private let LOGFILENAME = "authrestartd.log"
+private let MAX_REQUEST_SIZE = 16384
+private let READ_TIMEOUT = 2 // seconds
 
 class FDEUtilError: MunkiError {}
 
@@ -188,14 +190,20 @@ class AuthRestartRequestHandler {
         let (uid, gid) = getpeerid()
         server.debugLog("Got request from uid \(uid), gid \(gid)")
         // read data
-        let requestData = try? readData(timeout: 1)
-
-        // try to parse it
-        guard let requestData else {
-            server.logError("Request data is nil")
-            try? sendString("ERROR:Empty request\n")
+        let requestData: Data
+        do {
+            requestData = try readData(maxsize: MAX_REQUEST_SIZE, timeout: READ_TIMEOUT)
+        } catch {
+            server.logError("Could not read request from uid \(uid): \(error)")
+            if let socketError = error as? UNIXDomainSocketError, socketError == .timeoutError {
+                try? sendString("ERROR:Timed out waiting for request\n")
+            } else {
+                try? sendString("ERROR:Could not read request\n")
+            }
             return
         }
+
+        // try to parse it
         guard let request = try? readPlist(fromData: requestData) as? PlistDict else {
             server.logError("Request is not a plist")
             server.logError(String(decoding: requestData, as: UTF8.self))
@@ -220,17 +228,17 @@ class AuthRestartRequestHandler {
         }
     }
 
-    /// Reads data from the connected socket.
+    /// Reads a request from the connected socket; see UNIXDomainSocket.readRequest().
+    /// A request is complete when it parses as a plist.
     func readData(maxsize: Int = 1024, timeout: Int = 10) throws -> Data {
-        // read the data
-        do {
-            let data = try clientSocket.read(maxsize: maxsize, timeout: timeout)
-            server.debugLog("Received: \(data.count) bytes")
-            return data
-        } catch let e as UNIXDomainSocketError {
-            server.logError("Error reading from socket or connection closed")
-            throw e
-        }
+        let data = try clientSocket.readRequest(
+            maxsize: maxsize,
+            timeout: timeout,
+            isComplete: { (try? readPlist(fromData: $0)) != nil },
+            onReadError: { server.logError("Error reading from socket or connection closed: \($0)") }
+        )
+        server.debugLog("Received: \(data.count) bytes")
+        return data
     }
 
     /// Sends the provided data to the connected client.
