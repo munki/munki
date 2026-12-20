@@ -104,7 +104,7 @@ struct readRequestTests {
         #expect(data == request)
     }
 
-    // The bug: a single read() would return only the first part
+    /// The bug: a single read() would return only the first part
     @Test func requestSentInTwoPartsIsReturnedWhole() throws {
         let pair = try SocketPair()
         defer { pair.closeClient() }
