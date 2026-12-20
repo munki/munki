@@ -711,3 +711,141 @@ extension receiptDatabaseTests {
     }
 }
 
+/// Counts how many fake listings are running at once
+private final class ConcurrencyTracker {
+    private let lock = NSLock()
+    private var running = 0
+    private(set) var maxRunning = 0
+    private(set) var started = [String]()
+
+    func begin(_ pkgid: String) {
+        lock.lock()
+        running += 1
+        maxRunning = max(maxRunning, running)
+        started.append(pkgid)
+        lock.unlock()
+    }
+
+    func end() {
+        lock.lock()
+        running -= 1
+        lock.unlock()
+    }
+}
+
+private struct ListingFailure: Error {}
+
+struct forEachFileListTests {
+    private func ids(_ count: Int) -> [String] {
+        return (0 ..< count).map { "p\($0)" }
+    }
+
+    /// A stand-in for getFilesForPkg that takes `milliseconds(pkgid)` to finish
+    private func fakeLister(
+        tracker: ConcurrencyTracker = ConcurrencyTracker(),
+        milliseconds: @escaping (String) -> Int = { _ in 5 }
+    ) -> (String) async throws -> [String] {
+        return { pkgid in
+            tracker.begin(pkgid)
+            defer { tracker.end() }
+            try await Task.sleep(nanoseconds: UInt64(milliseconds(pkgid)) * 1_000_000)
+            return ["file-of-\(pkgid)"]
+        }
+    }
+
+    @Test func handlerGetsPackagesInOriginalOrderEvenWhenLaterOnesFinishFirst() async throws {
+        let pkgids = ids(10)
+        // earlier packages take longer, so they finish last
+        let lister = fakeLister { pkgid in (10 - (Int(pkgid.dropFirst()) ?? 0)) * 15 }
+        var handled = [Int]()
+        try await forEachFileList(pkgids: pkgids, maxConcurrent: 10, listFiles: lister) { index, _ in
+            handled.append(index)
+        }
+        #expect(handled == Array(0 ..< 10))
+    }
+
+    @Test func eachPackageGetsItsOwnFiles() async throws {
+        let pkgids = ids(25)
+        var filesByIndex = [Int: [String]]()
+        try await forEachFileList(pkgids: pkgids, maxConcurrent: 4, listFiles: fakeLister()) { index, files in
+            filesByIndex[index] = files
+        }
+        #expect(filesByIndex.count == 25)
+        for index in 0 ..< 25 {
+            #expect(filesByIndex[index] == ["file-of-p\(index)"])
+        }
+    }
+
+    @Test func neverRunsMoreListingsThanTheLimit() async throws {
+        let tracker = ConcurrencyTracker()
+        try await forEachFileList(
+            pkgids: ids(30), maxConcurrent: 3, listFiles: fakeLister(tracker: tracker) { _ in 20 }
+        ) { _, _ in }
+        #expect(tracker.maxRunning <= 3)
+    }
+
+    @Test func runsSeveralListingsAtTheSameTime() async throws {
+        let tracker = ConcurrencyTracker()
+        try await forEachFileList(
+            pkgids: ids(8), maxConcurrent: 4, listFiles: fakeLister(tracker: tracker) { _ in 50 }
+        ) { _, _ in }
+        #expect(tracker.maxRunning >= 2)
+    }
+
+    @Test func limitOfOneRunsOneAtATime() async throws {
+        let tracker = ConcurrencyTracker()
+        try await forEachFileList(
+            pkgids: ids(6), maxConcurrent: 1, listFiles: fakeLister(tracker: tracker) { _ in 5 }
+        ) { _, _ in }
+        #expect(tracker.maxRunning == 1)
+    }
+
+    @Test func limitBelowOneIsTreatedAsOne() async throws {
+        var handled = 0
+        try await forEachFileList(pkgids: ids(4), maxConcurrent: 0, listFiles: fakeLister()) { _, _ in
+            handled += 1
+        }
+        #expect(handled == 4)
+    }
+
+    @Test func fewerPackagesThanTheLimitWork() async throws {
+        var handled = [Int]()
+        try await forEachFileList(pkgids: ids(2), maxConcurrent: 6, listFiles: fakeLister()) { index, _ in
+            handled.append(index)
+        }
+        #expect(handled == [0, 1])
+    }
+
+    @Test func noPackagesMeansNothingHappens() async throws {
+        let tracker = ConcurrencyTracker()
+        try await forEachFileList(pkgids: [], listFiles: fakeLister(tracker: tracker)) { _, _ in
+            Issue.record("handle should not be called")
+        }
+        #expect(tracker.started.isEmpty)
+    }
+
+    @Test func aFailedListingIsThrown() async throws {
+        let failing: (String) async throws -> [String] = { pkgid in
+            if pkgid == "p5" { throw ListingFailure() }
+            try await Task.sleep(nanoseconds: 5_000_000)
+            return ["file-of-\(pkgid)"]
+        }
+        await #expect(throws: ListingFailure.self) {
+            try await forEachFileList(pkgids: ids(12), maxConcurrent: 3, listFiles: failing) { _, _ in }
+        }
+    }
+
+    @Test func aFailedHandlerIsThrownAndNothingLaterIsHandled() async throws {
+        var handled = [Int]()
+        await #expect(throws: UserCancelled.self) {
+            try await forEachFileList(pkgids: ids(12), maxConcurrent: 3, listFiles: fakeLister()) { index, _ in
+                handled.append(index)
+                if index == 2 {
+                    throw UserCancelled()
+                }
+            }
+        }
+        #expect(handled == [0, 1, 2])
+    }
+}
+

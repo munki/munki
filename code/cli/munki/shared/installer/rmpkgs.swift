@@ -250,7 +250,8 @@ func getBomFilesForPkg(_ pkgid: String) -> [String]? {
     let result = runCLI(
         "/usr/bin/lsbom", arguments: ["-s", bomPath]
     )
-    if result.exitcode != 0 {
+    // if we may not have got the whole list, don't trust it; the caller will fall back to pkgutil
+    if result.exitcode != 0 || !result.outputComplete {
         return nil
     }
     var filelist = result.output.components(separatedBy: "\n").filter { !$0.isEmpty && $0 != "." }
@@ -278,15 +279,56 @@ func getFilesForPkg(_ pkgid: String) async throws -> [String] {
             "Error calling pkgutil to get list of files for \(pkgid): \(result.error)"
         )
     }
+    // A truncated list would make this package look like it owns fewer files than it does
+    if !result.outputComplete {
+        throw MunkiError("Could not read the complete list of files for \(pkgid) from pkgutil")
+    }
     return result.output.components(separatedBy: "\n").filter { !$0.isEmpty }
 }
 
-/// Adds metadata for pkgid to our database
-func getPkgDataAndAddtoDB(pkg: PlistDict, dbPath: String = pkgDBPath()) async throws {
-    var pkgdata = try getPkgMetaData(pkg)
-    let fileList = try await getFilesForPkg(pkgdata.pkgid)
-    pkgdata.files = fileList
-    try insertPkgDataIntoPkgDB(pkgdata: pkgdata, dbPath: dbPath)
+/// How many packages' file lists we ask for at the same time
+let MAX_CONCURRENT_FILE_LISTINGS = 6
+
+/// Gets the list of files for each package, a few packages at a time, because most of the
+/// time is spent waiting on lsbom and pkgutil. `handle` is called, one package at a time, with
+/// each package's index and files, in the order of `pkgids` (no matter which finishes first).
+/// If listing any package fails, or `handle` throws, the error is thrown and the
+/// listings still running are cancelled.
+func forEachFileList(
+    pkgids: [String],
+    maxConcurrent: Int = MAX_CONCURRENT_FILE_LISTINGS,
+    listFiles: @escaping (String) async throws -> [String] = getFilesForPkg,
+    handle: (Int, [String]) async throws -> Void
+) async throws {
+    if pkgids.isEmpty {
+        return
+    }
+    let limit = max(1, maxConcurrent)
+    try await withThrowingTaskGroup(of: (Int, [String]).self) { group in
+        var nextToStart = 0
+        func startNext() {
+            let index = nextToStart
+            nextToStart += 1
+            let pkgid = pkgids[index]
+            group.addTask { try await (index, listFiles(pkgid)) }
+        }
+        while nextToStart < min(limit, pkgids.count) {
+            startNext()
+        }
+        // lists that have arrived but aren't next in line yet
+        var waiting = [Int: [String]]()
+        var nextToHandle = 0
+        for try await (index, files) in group {
+            waiting[index] = files
+            if nextToStart < pkgids.count {
+                startNext()
+            }
+            while let ready = waiting.removeValue(forKey: nextToHandle) {
+                try await handle(nextToHandle, ready)
+                nextToHandle += 1
+            }
+        }
+    }
 }
 
 /// Imports package data from pkgutil into the package database at `dbPath`.
@@ -322,18 +364,21 @@ func importFromPkgutil(dbPath: String = pkgDBPath()) async throws {
             pkglist.append(plist)
         }
     }
-    // import each package into the receipt database
-    let pkgCount = pkglist.count
+    // import each package into the receipt database. Getting the files for several packages
+    // at once is much faster; the database is written to one package at a time, in order.
+    let pkgMetaData = try pkglist.map { try getPkgMetaData($0) }
+    let pkgCount = pkgMetaData.count
     var current = 0
     displayPercentDone(current: current, maximum: pkgCount)
-    for pkg in pkglist {
+    try await forEachFileList(pkgids: pkgMetaData.map(\.pkgid)) { index, files in
         if stopRequested() {
             throw UserCancelled()
         }
         current += 1
-        let pkgid = pkg["pkgid"] as? String ?? "<unknown>"
-        display.detail("Importing \(pkgid)...")
-        try await getPkgDataAndAddtoDB(pkg: pkg, dbPath: dbPath)
+        var pkgdata = pkgMetaData[index]
+        pkgdata.files = files
+        display.detail("Importing \(pkgdata.pkgid)...")
+        try insertPkgDataIntoPkgDB(pkgdata: pkgdata, dbPath: dbPath)
         displayPercentDone(current: current, maximum: pkgCount)
     }
 }
