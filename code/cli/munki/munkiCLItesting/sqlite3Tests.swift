@@ -106,6 +106,64 @@ struct sqlite3ReadOnlyTests {
         }
     }
 
+    @Test func openErrorCarriesResultCode() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = (directory as NSString).appendingPathComponent("missing.sqlite")
+        do {
+            _ = try SQL3Connection(path, readOnly: true)
+            Issue.record("Expected opening a missing database read-only to throw")
+        } catch let error as SQL3Error {
+            #expect(error.code == SQL3Status.cantOpen)
+        }
+    }
+
+    @Test func prepareErrorCarriesResultCode() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection((directory as NSString).appendingPathComponent("test.sqlite"))
+        defer { try? conn.close() }
+        do {
+            _ = try SQL3Statement(connection: conn, SQLString: "SELECT * FROM no_such_table")
+            Issue.record("Expected preparing a query on a missing table to throw")
+        } catch let error as SQL3Error {
+            #expect(error.code == SQL3Status.error)
+            #expect(error.description.contains("no such table"))
+        }
+    }
+
+    @Test func executeErrorCarriesResultCode() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection((directory as NSString).appendingPathComponent("test.sqlite"))
+        defer { try? conn.close() }
+        do {
+            try conn.execute("THIS IS NOT SQL")
+            Issue.record("Expected invalid SQL to throw")
+        } catch let error as SQL3Error {
+            #expect(error.code == SQL3Status.error)
+        }
+    }
+
+    @Test func fileThatIsNotADatabaseGivesNotADatabaseCode() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = (directory as NSString).appendingPathComponent("garbage.sqlite")
+        try Data(repeating: 0x42, count: 512).write(to: URL(fileURLWithPath: path))
+        let conn = try SQL3Connection(path)
+        defer { try? conn.close() }
+        do {
+            _ = try SQL3Statement(connection: conn, SQLString: "PRAGMA integrity_check")
+            Issue.record("Expected a file that isn't a database to throw")
+        } catch let error as SQL3Error {
+            #expect(error.code == SQL3Status.notADatabase)
+        }
+    }
+
+    @Test func errorWithoutResultCodeHasNilCode() {
+        #expect(SQL3Error("something").code == nil)
+    }
+
     @Test func errorStringDescribesResultCodes() {
         #expect(SQL3Connection.errorString(for: SQL3Status.corrupt) == "database disk image is malformed")
         #expect(SQL3Connection.errorString(for: SQL3Status.notADatabase) == "file is not a database")

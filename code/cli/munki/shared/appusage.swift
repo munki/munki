@@ -122,7 +122,7 @@ class ApplicationUsageRecorder {
             if error.description.hasPrefix("Could not prepare statement: no such table:") {
                 return false
             }
-            throw SQL3Error(error.description)
+            throw error
         }
     }
 
@@ -196,7 +196,7 @@ class ApplicationUsageRecorder {
 
         let result = upsert.step()
         if result != SQL3Status.done {
-            throw SQL3Error("Unexpected SQL insert/update result: \(result): \(conn.errorMessage())")
+            throw SQL3Error("Unexpected SQL insert/update result: \(result): \(conn.errorMessage())", code: result)
         }
     }
 
@@ -227,12 +227,12 @@ class ApplicationUsageRecorder {
 
         let result = upsert.step()
         if result != SQL3Status.done {
-            throw SQL3Error("Unexpected SQL insert/update result: \(result): \(conn.errorMessage())")
+            throw SQL3Error("Unexpected SQL insert/update result: \(result): \(conn.errorMessage())", code: result)
         }
     }
 
     /// Returns true if a result code means the database file is damaged
-    private func isCorruptionCode(_ code: Int32) -> Bool {
+    private func isCorruptionCode(_ code: Int32?) -> Bool {
         return code == SQL3Status.corrupt || code == SQL3Status.notADatabase
     }
 
@@ -263,7 +263,7 @@ class ApplicationUsageRecorder {
             }
             return isOK
         } catch {
-            return !isCorruptionCode(conn.errorCode())
+            return !isCorruptionCode((error as? SQL3Error)?.code)
         }
     }
 

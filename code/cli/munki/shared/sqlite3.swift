@@ -35,15 +35,19 @@ enum SQL3Status {
     static let done = SQLITE_DONE
     static let corrupt = SQLITE_CORRUPT
     static let notADatabase = SQLITE_NOTADB
+    static let cantOpen = SQLITE_CANTOPEN
 }
 
 /// General error class for errors
 struct SQL3Error: Error, CustomStringConvertible {
     internal(set) var message: String
+    /// The SQLite result code behind the error, if it came from SQLite (see SQL3Status)
+    internal(set) var code: Int32?
 
-    /// Creates a new error with the given message.
-    init(_ message: String) {
+    /// Creates a new error with the given message and, optionally, SQLite result code.
+    init(_ message: String, code: Int32? = nil) {
         self.message = message
+        self.code = code
     }
 
     var description: String {
@@ -78,21 +82,21 @@ class SQL3Statement {
     func prepare(_ str: String) throws {
         let resultcode = sqlite3_prepare_v2(conn.db, str, -1, &statement, nil)
         if resultcode != SQLITE_OK {
-            throw SQL3Error("Could not prepare statement: \(conn.errorMessage())")
+            throw SQL3Error("Could not prepare statement: \(conn.errorMessage())", code: resultcode)
         }
     }
 
     func bindText(_ text: String, position: Int32) throws {
         let resultcode = sqlite3_bind_text(statement, position, text, -1, SQLITE_TRANSIENT)
         if resultcode != SQLITE_OK {
-            throw SQL3Error("Could not bind text to statement: \(conn.errorMessage())")
+            throw SQL3Error("Could not bind text to statement: \(conn.errorMessage())", code: resultcode)
         }
     }
 
     func bindInt64(_ int: Int, position: Int32) throws {
         let resultcode = sqlite3_bind_int64(statement, position, sqlite3_int64(int))
         if resultcode != SQLITE_OK {
-            throw SQL3Error("Could not bind text to statement: \(conn.errorMessage())")
+            throw SQL3Error("Could not bind integer to statement: \(conn.errorMessage())", code: resultcode)
         }
     }
 
@@ -103,7 +107,7 @@ class SQL3Statement {
     func reset() throws {
         let resultcode = sqlite3_reset(statement)
         if resultcode != SQLITE_OK {
-            throw SQL3Error("Could not reset statement: \(conn.errorMessage())")
+            throw SQL3Error("Could not reset statement: \(conn.errorMessage())", code: resultcode)
         }
     }
 
@@ -112,7 +116,7 @@ class SQL3Statement {
             let resultcode = sqlite3_finalize(statement)
             statement = nil
             if resultcode != SQLITE_OK {
-                throw SQL3Error("Could not finalize statement: \(conn.errorMessage())")
+                throw SQL3Error("Could not finalize statement: \(conn.errorMessage())", code: resultcode)
             }
         }
     }
@@ -153,7 +157,7 @@ class SQL3Connection {
             let resultcode = sqlite3_close_v2(db)
             db = nil
             if resultcode != SQLITE_OK {
-                throw SQL3Error("Error closing database: \(SQL3Connection.errorString(for: resultcode)) (\(resultcode))")
+                throw SQL3Error("Error closing database: \(SQL3Connection.errorString(for: resultcode)) (\(resultcode))", code: resultcode)
             }
         }
     }
@@ -169,7 +173,7 @@ class SQL3Connection {
             let message = db != nil ? errorMessage() : SQL3Connection.errorString(for: resultcode)
             try? close()
             db = nil
-            throw SQL3Error("Error opening database: \(message) (\(resultcode))")
+            throw SQL3Error("Error opening database: \(message) (\(resultcode))", code: resultcode)
         }
         // if another connection has the database locked, wait a bit for it to be released
         // instead of failing immediately with SQLITE_BUSY
@@ -191,15 +195,10 @@ class SQL3Connection {
         return ""
     }
 
-    /// The result code of the most recent failed call on this connection
-    func errorCode() -> Int32 {
-        return sqlite3_errcode(db)
-    }
-
     func execute(_ text: String) throws {
         let resultcode = sqlite3_exec(db, text, nil, nil, nil)
         if resultcode != SQLITE_OK {
-            throw SQL3Error("Could not execute: \(errorMessage())")
+            throw SQL3Error("Could not execute: \(errorMessage())", code: resultcode)
         }
     }
 
