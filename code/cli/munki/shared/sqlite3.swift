@@ -134,8 +134,11 @@ class SQL3Statement {
 class SQL3Connection {
     var db: OpaquePointer?
 
-    init(_ path: String) throws {
-        try open(path)
+    /// Opens the database at `path`.
+    /// - Parameter readOnly: if true, the database is opened read-only and is never created.
+    ///   Use this for code that only queries, so a missing database stays missing.
+    init(_ path: String, readOnly: Bool = false) throws {
+        try open(path, readOnly: readOnly)
     }
 
     deinit {
@@ -155,11 +158,12 @@ class SQL3Connection {
         }
     }
 
-    func open(_ path: String) throws {
+    func open(_ path: String, readOnly: Bool = false) throws {
         if db != nil {
             try close()
         }
-        let resultcode = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil)
+        let mode = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        let resultcode = sqlite3_open_v2(path, &db, mode | SQLITE_OPEN_NOMUTEX, nil)
         if resultcode != SQLITE_OK {
             try? close()
             db = nil

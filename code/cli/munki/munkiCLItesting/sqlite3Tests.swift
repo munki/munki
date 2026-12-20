@@ -73,3 +73,52 @@ struct sqlite3ConnectionTests {
         try writer.execute("INSERT INTO items VALUES ('four')")
     }
 }
+
+struct sqlite3ReadOnlyTests {
+    private func makeScratchDirectory() throws -> String {
+        let directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("sqlite3Tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    @Test func readOnlyOpenOfMissingDatabaseFailsAndDoesNotCreateIt() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = (directory as NSString).appendingPathComponent("missing.sqlite")
+        #expect(throws: SQL3Error.self) {
+            _ = try SQL3Connection(path, readOnly: true)
+        }
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+    }
+
+    @Test func defaultOpenOfMissingDatabaseCreatesIt() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = (directory as NSString).appendingPathComponent("new.sqlite")
+        let conn = try SQL3Connection(path)
+        try conn.execute("CREATE TABLE items (name TEXT)")
+        try conn.close()
+        #expect(FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func readOnlyConnectionCanReadButNotWrite() throws {
+        let directory = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = (directory as NSString).appendingPathComponent("test.sqlite")
+        let writer = try SQL3Connection(path)
+        try writer.execute("CREATE TABLE items (name TEXT)")
+        try writer.execute("INSERT INTO items VALUES ('one')")
+        try writer.close()
+
+        let reader = try SQL3Connection(path, readOnly: true)
+        defer { try? reader.close() }
+        let query = try SQL3Statement(connection: reader, SQLString: "SELECT name FROM items")
+        #expect(query.step() == SQL3Status.row)
+        #expect(query.text(column: 0) == "one")
+        #expect(throws: SQL3Error.self) {
+            try reader.execute("INSERT INTO items VALUES ('two')")
+        }
+    }
+}
+

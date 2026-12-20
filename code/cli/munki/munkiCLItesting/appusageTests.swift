@@ -385,3 +385,63 @@ struct appUsageRequestErrorTests {
         #expect(appUsageRequestError(request) != nil)
     }
 }
+
+struct applicationUsageQueryTests {
+    private func query(for db: ScratchDatabase) -> ApplicationUsageQuery {
+        return ApplicationUsageQuery(logger: MunkiLogger.standard, databasePath: db.path)
+    }
+
+    @Test func queryingMissingDatabaseDoesNotCreateIt() throws {
+        let db = try ScratchDatabase()
+        let usage = query(for: db)
+        #expect(usage.daysOfData() == 0)
+        #expect(usage.daysSinceLastUsageEvent("activate", bundleID: "com.example.app") == -2)
+        #expect(FileManager.default.fileExists(atPath: db.path) == false)
+    }
+
+    @Test func queryFindsRecentUsageEvent() throws {
+        let db = try ScratchDatabase()
+        try db.recorder().logApplicationUsage(
+            event: "activate",
+            appData: ["bundle_id": "com.example.app", "version": "1.0", "path": "/Applications/App.app"]
+        )
+        let usage = query(for: db)
+        #expect(usage.daysSinceLastUsageEvent("activate", bundleID: "com.example.app") == 0)
+    }
+
+    @Test func queryForUnrecordedAppReturnsMinusOne() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 3)
+        let usage = query(for: db)
+        #expect(usage.daysSinceLastUsageEvent("activate", bundleID: "com.example.other") == -1)
+    }
+
+    @Test func queryFindsRecentInstallRequest() throws {
+        let db = try ScratchDatabase()
+        try db.recorder().logInstallRequest(["event": "install", "name": "Firefox", "version": "1.0"])
+        let usage = query(for: db)
+        #expect(usage.daysSinceLastInstallEvent("install", itemName: "Firefox") == 0)
+    }
+
+    @Test func installQueryBeforeAnyRequestsReturnsMinusOne() throws {
+        let db = try ScratchDatabase()
+        // the database exists, but only the application_usage table has been created
+        try db.populate(usageRows: 3)
+        let conn = try SQL3Connection(db.path)
+        try conn.execute("DROP TABLE install_requests")
+        try conn.close()
+        let usage = query(for: db)
+        #expect(usage.daysSinceLastInstallEvent("install", itemName: "Firefox") == -1)
+    }
+
+    @Test func queryDoesNotModifyDatabase() throws {
+        let db = try ScratchDatabase()
+        try db.populate(usageRows: 3)
+        let before = try Data(contentsOf: URL(fileURLWithPath: db.path))
+        let usage = query(for: db)
+        _ = usage.daysOfData()
+        _ = usage.daysSinceLastUsageEvent("launch", bundleID: "com.example.app0")
+        #expect(try Data(contentsOf: URL(fileURLWithPath: db.path)) == before)
+    }
+}
+

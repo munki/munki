@@ -434,16 +434,25 @@ class ApplicationUsageRecorder {
 /// A class to query our application usage db to determine the last time
 /// an application was activated
 class ApplicationUsageQuery {
-    let db = appUsageDBPath()
+    let db: String
     let dayInSeconds = 24 * 60 * 60
     var conn: SQL3Connection?
     var logger: MunkiLogger
 
-    /// open connection to DB
-    init(logger: MunkiLogger) {
+    /// open a read-only connection to DB
+    /// - Parameter databasePath: location of the database; defaults to the standard
+    ///   application usage database (tests can supply their own)
+    init(logger: MunkiLogger, databasePath: String? = nil) {
         self.logger = logger
+        db = databasePath ?? appUsageDBPath()
+        guard FileManager.default.fileExists(atPath: db) else {
+            // nothing has been recorded yet. We only query, so don't create the database
+            logger.debug("No application usage database at \(db)")
+            conn = nil
+            return
+        }
         do {
-            try conn = SQL3Connection(db)
+            try conn = SQL3Connection(db, readOnly: true)
         } catch {
             logger.error("Error connecting to \(db): \(error)")
             conn = nil
