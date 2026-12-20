@@ -611,17 +611,50 @@ extension receiptDatabaseTests {
         #expect(shouldRebuildReceiptDB())
     }
 
-    @Test func failedRebuildKeepsTheExistingDatabase() async throws {
+    @Test func failedRebuildLeavesNoDatabaseWhenThereWasAnOldOne() async throws {
         let scratch = try Scratch()
-        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.good", to: $0) }
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.old", to: $0) }
         await #expect(throws: ImportFailure.self) {
             try await rebuildReceiptDB(at: scratch.path) { dbPath in
                 try addPkg("com.example.partial", to: dbPath)
                 throw ImportFailure()
             }
         }
+        // the out-of-date database was deleted and nothing replaced it, so the next run starts over
+        #expect(scratch.filesInDirectory.isEmpty)
+        #expect(shouldRebuildReceiptDB())
+    }
+
+    @Test func oldDatabaseIsGoneBeforeTheNewOneIsBuilt() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.old", to: $0) }
+
+        var oldDatabaseExistedDuringBuild = true
+        var filesDuringBuild = [String]()
+        try await rebuildReceiptDB(at: scratch.path) { dbPath in
+            oldDatabaseExistedDuringBuild = FileManager.default.fileExists(atPath: scratch.path)
+            try addPkg("com.example.new", to: dbPath)
+            filesDuringBuild = scratch.filesInDirectory
+        }
+        // only one database at a time is on disk
+        #expect(oldDatabaseExistedDuringBuild == false)
+        #expect(filesDuringBuild.allSatisfy { $0.hasPrefix("b.receiptdb.building") })
         #expect(scratch.filesInDirectory == ["b.receiptdb"])
-        #expect(try scratch.pkgids() == ["com.example.good"])
+    }
+
+    /// root can remove files from a read-only directory, so this can't fail as root
+    @Test(.enabled(if: getuid() != 0))
+    func oldDatabaseThatCannotBeRemovedIsAnError() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.old", to: $0) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: scratch.directory)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.directory) }
+
+        var populateWasCalled = false
+        await #expect(throws: MunkiError.self) {
+            try await rebuildReceiptDB(at: scratch.path) { _ in populateWasCalled = true }
+        }
+        #expect(populateWasCalled == false)
     }
 
     @Test func cancelledRebuildPropagatesCancellationAndCleansUp() async throws {

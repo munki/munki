@@ -349,14 +349,16 @@ func initReceiptDB(forcerebuild: Bool = false) async throws {
     try await rebuildReceiptDB(at: pkgDBPath()) { try await importFromPkgutil(dbPath: $0) }
 }
 
-/// Builds a new receipt database and, only if that succeeds, puts it in place of the one at `path`.
+/// Builds a new receipt database at `path`, replacing any existing (out-of-date or damaged) one.
 ///
-/// The new database is built in a temporary file next to `path`; `populate` is given that
-/// file's path and fills it in. If `populate` fails or is cancelled, or we are interrupted,
-/// any existing database is left alone and no partial database is left behind. That matters
-/// because shouldRebuildReceiptDB() trusts a database that is newer than the install
-/// history, and a half-built one would look new. Trusting a database that's missing packages
-/// would mean treating files as unshared when another (unimported) package also installed them.
+/// Any existing database is deleted first, so we never need room for two copies. The new
+/// database is then built in a temporary file next to `path`; `populate` is given that file's
+/// path and fills it in. Only when it is complete is it renamed into place. If `populate` fails
+/// or is cancelled, or we are interrupted, no database is left at `path` (and no partial one),
+/// so the next call builds from scratch. That matters because shouldRebuildReceiptDB() trusts a
+/// database that is newer than the install history, and a half-built one would look new.
+/// Trusting a database that's missing packages would mean treating files as unshared when
+/// another (unimported) package also installed them.
 ///
 /// Note: this doesn't guard against two rebuilds running at the same time. Both would use the
 /// same temporary file, and the second would delete the first's work in progress. That's not a
@@ -375,6 +377,16 @@ func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) 
     removeFiles(at: tmpPath, suffixes: ["", "-wal", "-shm", "-journal"])
     defer { removeFiles(at: tmpPath, suffixes: ["", "-wal", "-shm", "-journal"]) }
 
+    // Remove the old database first. The log files go too, so they can't be applied to the new one.
+    removeFiles(at: path, suffixes: ["-wal", "-shm", "-journal"])
+    if filemanager.fileExists(atPath: path) {
+        do {
+            try filemanager.removeItem(atPath: path)
+        } catch {
+            throw MunkiError("Could not remove out-of-date receipt database: \(error)")
+        }
+    }
+
     let conn = try SQL3Connection(tmpPath)
     try conn.execute("PRAGMA journal_mode = WAL;")
     try conn.execute("PRAGMA synchronous = normal;")
@@ -388,11 +400,9 @@ func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) 
     try checkpointConn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
     try checkpointConn.close()
 
-    // Log files that belong to the old database must not be applied to the new one
-    removeFiles(at: path, suffixes: ["-wal", "-shm", "-journal"])
-    // rename() atomically replaces the old database
+    // the new database only ever appears at `path` complete
     if rename(tmpPath, path) != 0 {
-        throw MunkiError("Could not replace out-of-date receipt database: \(String(cString: strerror(errno)))")
+        throw MunkiError("Could not move new receipt database into place: \(String(cString: strerror(errno)))")
     }
 }
 
