@@ -62,123 +62,134 @@ class FDEUtil {
         guard let task = request["task"] as? String else {
             throw FDEUtilError("Request missing task")
         }
-        if task == "restart" {
-            // Attempt to perform an authrestart, falling back to a regular
-            // restart
-            server.log("Restart request from uid \(uid)")
-            if uid == 0 {
-                server.log("Stored username for authrestart: \(server.storedUsername ?? "<none>")")
-                if server.storedPassword == nil {
-                    server.log("No stored password!")
-                }
-                let password = server.storedPassword ?? ""
-                let username = server.storedUsername ?? ""
-                doAuthorizedOrNormalRestart(username: username, password: password)
-                server.log("Triggered restart")
-                return "RESTARTING"
-            } else {
-                throw FDEUtilError(logAndReturn("Restart request denied: request must come from root"))
-            }
+        switch task {
+        case "restart":
+            return try handleRestart()
+        case "delayed_authrestart":
+            return try handleDelayedAuthRestart()
+        case "store_password":
+            return try handleStorePassword()
+        case "verify_can_attempt_auth_restart":
+            return try handleVerifyCanAttemptAuthRestart()
+        case "verify_recovery_key_present":
+            return try handleVerifyRecoveryKeyPresent()
+        case "verify_user":
+            return try handleVerifyUser()
+        case "verify_filevault":
+            return try handleVerifyFileVault()
+        default:
+            // the task is not one we know how to handle
+            throw FDEUtilError(logAndReturn("Unknown task request: \(sanitizedForLog(task, maxLength: 40))"))
         }
-        if task == "delayed_authrestart" {
-            // set up a delayed authrestart. Defaults to waiting indefinitely,
-            // so the next "normal" restart becomes an authrestart.
-            server.log("Delayed restart request from uid: \(uid)")
-            if uid == 0 {
-                server.log("Stored username for delayed authrestart: \(server.storedUsername ?? "<none>")")
-                let password = server.storedPassword ?? ""
-                let username = server.storedUsername ?? ""
-                let delayMinutes = request["delayminutes"] as? Int ?? -1
-                if performAuthRestart(username: username, password: password, delayMinutes: delayMinutes) {
-                    server.log("Configured delayed auth restart")
-                    return "DONE"
-                } else {
-                    throw FDEUtilError(logAndReturn("Delayed auth restart request failed"))
-                }
-            } else {
-                throw FDEUtilError(logAndReturn("Delayed auth restart request denied: request must come from root"))
-            }
+    }
+
+    /// Attempt to perform an authrestart, falling back to a regular restart
+    func handleRestart() throws -> String {
+        server.log("Restart request from uid \(uid)")
+        guard uid == 0 else {
+            throw FDEUtilError(logAndReturn("Restart request denied: request must come from root"))
         }
-        if task == "store_password" {
-            // store a password for later fdesetup authrestart
-            //
-            // Any local user may do this, and it replaces whatever password was stored before.
-            // That's deliberate: the worst a caller can do is store a wrong password, which
-            // means we can't set up an authorized restart until the right one is stored again.
-            // Requiring the username to match the caller's uid wouldn't prevent that,
-            // because any caller can look up its own username.
-            server.log("Store password request from uid: \(uid)")
-            guard let password = request["password"] as? String else {
-                throw FDEUtilError(logAndReturn("No password in request"))
-            }
-            let username = request["username"] as? String ?? ""
-            server.log("Username in request: \(username)")
-            // don't hold on to a password we couldn't use: this applies whether or not
-            // the request includes a username
-            if let reason = reasonToRefuseStoringPassword(username: username) {
-                throw FDEUtilError(logAndReturn("Not storing password: \(reason)"))
-            }
-            storePassword(password, username: username)
-            server.log("Password stored.")
+        server.log("Stored username for authrestart: \(server.storedUsername ?? "<none>")")
+        if server.storedPassword == nil {
+            server.log("No stored password!")
+        }
+        let password = server.storedPassword ?? ""
+        let username = server.storedUsername ?? ""
+        doAuthorizedOrNormalRestart(username: username, password: password)
+        server.log("Triggered restart")
+        return "RESTARTING"
+    }
+
+    /// Set up a delayed authrestart. Defaults to waiting indefinitely,
+    /// so the next "normal" restart becomes an authrestart.
+    func handleDelayedAuthRestart() throws -> String {
+        server.log("Delayed restart request from uid: \(uid)")
+        guard uid == 0 else {
+            throw FDEUtilError(logAndReturn("Delayed auth restart request denied: request must come from root"))
+        }
+        server.log("Stored username for delayed authrestart: \(server.storedUsername ?? "<none>")")
+        let password = server.storedPassword ?? ""
+        let username = server.storedUsername ?? ""
+        let delayMinutes = request["delayminutes"] as? Int ?? -1
+        if performAuthRestart(username: username, password: password, delayMinutes: delayMinutes) {
+            server.log("Configured delayed auth restart")
             return "DONE"
         }
+        throw FDEUtilError(logAndReturn("Delayed auth restart request failed"))
+    }
 
-        if task == "verify_can_attempt_auth_restart" {
-            // Check if we have all the required bits to attempt
-            // an auth restart.
-            server.log("Verify ready for auth restart")
-            var havePassword = false
-            if let password = server.storedPassword,
-               !password.isEmpty
-            {
-                havePassword = true
-            }
-            if canAttemptAuthRestart(havePassword: havePassword) {
-                server.log("Ready for auth restart attempt")
-                return "READY"
-            } else {
-                throw FDEUtilError(logAndReturn("Not ready for FileVault auth restart"))
-            }
+    /// Store a password for later fdesetup authrestart
+    func handleStorePassword() throws -> String {
+        // Any local user may do this, and it replaces whatever password was stored before.
+        // That's deliberate: the worst a caller can do is store a wrong password, which
+        // means we can't set up an authorized restart until the right one is stored again.
+        // Requiring the username to match the caller's uid wouldn't prevent that,
+        // because any caller can look up its own username.
+        server.log("Store password request from uid: \(uid)")
+        guard let password = request["password"] as? String else {
+            throw FDEUtilError(logAndReturn("No password in request"))
         }
-
-        if task == "verify_recovery_key_present" {
-            // Check if a plist containing a recovery key or password is
-            // present.
-            server.log("Verify recovery key request")
-            if getAuthRestartKey(quiet: true) != nil {
-                server.log("Valid recovery key plist found")
-                return "PRESENT"
-            }
-            throw FDEUtilError(logAndReturn("No valid recovery key plist"))
+        let username = request["username"] as? String ?? ""
+        server.log("Username in request: \(username)")
+        // don't hold on to a password we couldn't use: this applies whether or not
+        // the request includes a username
+        if let reason = reasonToRefuseStoringPassword(username: username) {
+            throw FDEUtilError(logAndReturn("Not storing password: \(reason)"))
         }
+        storePassword(password, username: username)
+        server.log("Password stored.")
+        return "DONE"
+    }
 
-        if task == "verify_user" {
-            // Check to see if we can perform an authrestart for this user.
-            // FileVault must be active, the hardware must support authrestart,
-            // and the user must be enabled for FileVault.
-            guard let username = request["username"] as? String else {
-                throw FDEUtilError(logAndReturn("Verify user request with no username"))
-            }
-            server.log("Verify FileVault user request for \(username)")
-            if canAttemptAuthRestartFor(username) {
-                server.log("User \(username) ok for auth restart")
-                return "USER VERIFIED"
-            }
-            throw FDEUtilError(logAndReturn("User \(username) can't do auth restart"))
+    /// Check if we have all the required bits to attempt an auth restart
+    func handleVerifyCanAttemptAuthRestart() throws -> String {
+        server.log("Verify ready for auth restart")
+        var havePassword = false
+        if let password = server.storedPassword,
+           !password.isEmpty
+        {
+            havePassword = true
         }
-
-        if task == "verify_filevault" {
-            // check if FileVault is active
-            server.log("Verify FileVault request")
-            if filevaultIsActive() {
-                server.log("FileVault is active.")
-                return "FILEVAULT ON"
-            }
-            throw FDEUtilError(logAndReturn("FileVault is not active."))
+        if canAttemptAuthRestart(havePassword: havePassword) {
+            server.log("Ready for auth restart attempt")
+            return "READY"
         }
+        throw FDEUtilError(logAndReturn("Not ready for FileVault auth restart"))
+    }
 
-        // the task is not one we know how to handle
-        throw FDEUtilError(logAndReturn("Unknown task request: \(task)"))
+    /// Check if a plist containing a recovery key or password is present
+    func handleVerifyRecoveryKeyPresent() throws -> String {
+        server.log("Verify recovery key request")
+        if getAuthRestartKey(quiet: true) != nil {
+            server.log("Valid recovery key plist found")
+            return "PRESENT"
+        }
+        throw FDEUtilError(logAndReturn("No valid recovery key plist"))
+    }
+
+    /// Check to see if we can perform an authrestart for this user.
+    /// FileVault must be active, the hardware must support authrestart,
+    /// and the user must be enabled for FileVault.
+    func handleVerifyUser() throws -> String {
+        guard let username = request["username"] as? String else {
+            throw FDEUtilError(logAndReturn("Verify user request with no username"))
+        }
+        server.log("Verify FileVault user request for \(username)")
+        if canAttemptAuthRestartFor(username) {
+            server.log("User \(username) ok for auth restart")
+            return "USER VERIFIED"
+        }
+        throw FDEUtilError(logAndReturn("User \(username) can't do auth restart"))
+    }
+
+    /// Check if FileVault is active
+    func handleVerifyFileVault() throws -> String {
+        server.log("Verify FileVault request")
+        if filevaultIsActive() {
+            server.log("FileVault is active.")
+            return "FILEVAULT ON"
+        }
+        throw FDEUtilError(logAndReturn("FileVault is not active."))
     }
 }
 
