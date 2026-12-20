@@ -303,3 +303,57 @@ struct sqlite3TextBindingTests {
     }
 }
 
+struct sqlite3ClosedConnectionTests {
+    private func makeClosedConnection() throws -> (connection: SQL3Connection, directory: String) {
+        let directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("sqlite3Tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let conn = try SQL3Connection((directory as NSString).appendingPathComponent("test.sqlite"))
+        try conn.close()
+        return (conn, directory)
+    }
+
+    @Test func errorMessageOnClosedConnectionSaysItIsClosed() throws {
+        let (conn, directory) = try makeClosedConnection()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        #expect(conn.errorMessage() == "database is closed")
+    }
+
+    @Test func executeOnClosedConnectionReportsClosedDatabase() throws {
+        let (conn, directory) = try makeClosedConnection()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        do {
+            try conn.execute("SELECT 1")
+            Issue.record("Expected executing on a closed connection to throw")
+        } catch let error as SQL3Error {
+            #expect(error.description.contains("database is closed"))
+        }
+    }
+
+    @Test func prepareOnClosedConnectionReportsClosedDatabase() throws {
+        let (conn, directory) = try makeClosedConnection()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        do {
+            _ = try SQL3Statement(connection: conn, SQLString: "SELECT 1")
+            Issue.record("Expected preparing on a closed connection to throw")
+        } catch let error as SQL3Error {
+            #expect(error.description.contains("database is closed"))
+        }
+    }
+
+    @Test func openConnectionStillReportsSQLiteMessages() throws {
+        let directory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("sqlite3Tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let conn = try SQL3Connection((directory as NSString).appendingPathComponent("test.sqlite"))
+        defer { try? conn.close() }
+        do {
+            try conn.execute("THIS IS NOT SQL")
+            Issue.record("Expected invalid SQL to throw")
+        } catch let error as SQL3Error {
+            #expect(error.description.contains("syntax error"))
+        }
+    }
+}
+

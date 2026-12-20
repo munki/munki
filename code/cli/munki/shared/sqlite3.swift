@@ -208,6 +208,11 @@ class SQL3Connection {
     }
 
     func errorMessage() -> String {
+        // sqlite3_errmsg(NULL) reports "out of memory", which is misleading
+        // for a connection that has simply been closed
+        guard db != nil else {
+            return "database is closed"
+        }
         if let cstr = sqlite3_errmsg(db) {
             return String(cString: cstr)
         }
