@@ -126,8 +126,8 @@ struct PkgData {
 
 /// Inserts a pkg row into the db, returns rowid
 /// (which should be an alias for the integer primary key "pkg_key")
-func insertPkgDataIntoPkgDB(pkgdata: PkgData) throws {
-    let connection = try SQL3Connection(pkgDBPath())
+func insertPkgDataIntoPkgDB(pkgdata: PkgData, dbPath: String = pkgDBPath()) throws {
+    let connection = try SQL3Connection(dbPath)
     try connection.execute("PRAGMA journal_mode = WAL;")
     try connection.execute("PRAGMA synchronous = normal;")
     try connection.execute("BEGIN TRANSACTION")
@@ -278,15 +278,15 @@ func getFilesForPkg(_ pkgid: String) async throws -> [String] {
 }
 
 /// Adds metadata for pkgid to our database
-func getPkgDataAndAddtoDB(pkg: PlistDict) async throws {
+func getPkgDataAndAddtoDB(pkg: PlistDict, dbPath: String = pkgDBPath()) async throws {
     var pkgdata = try getPkgMetaData(pkg)
     let fileList = try await getFilesForPkg(pkgdata.pkgid)
     pkgdata.files = fileList
-    try insertPkgDataIntoPkgDB(pkgdata: pkgdata)
+    try insertPkgDataIntoPkgDB(pkgdata: pkgdata, dbPath: dbPath)
 }
 
-/// Imports package data from pkgutil into our internal package database.
-func importFromPkgutil() async throws {
+/// Imports package data from pkgutil into the package database at `dbPath`.
+func importFromPkgutil(dbPath: String = pkgDBPath()) async throws {
     var pkglist = [PlistDict]()
     // get info plists about all installed pkgs
     let results = await runCliAsync(
@@ -322,7 +322,7 @@ func importFromPkgutil() async throws {
         current += 1
         let pkgid = pkg["pkgid"] as? String ?? "<unknown>"
         display.detail("Importing \(pkgid)...")
-        try await getPkgDataAndAddtoDB(pkg: pkg)
+        try await getPkgDataAndAddtoDB(pkg: pkg, dbPath: dbPath)
         displayPercentDone(current: current, maximum: pkgCount)
     }
 }
@@ -335,23 +335,48 @@ func initReceiptDB(forcerebuild: Bool = false) async throws {
     }
 
     display.minorStatus("Gathering information on installed packages")
+    try await rebuildReceiptDB(at: pkgDBPath()) { try await importFromPkgutil(dbPath: $0) }
+}
 
-    let pkgdb = pkgDBPath()
+/// Builds a new receipt database and, only if that succeeds, puts it in place of the one at `path`.
+///
+/// The new database is built in a temporary file next to `path`; `populate` is given that
+/// file's path and fills it in. If `populate` fails or is cancelled, or we are interrupted,
+/// any existing database is left alone and no partial database is left behind. That matters
+/// because shouldRebuildReceiptDB() trusts a database that is newer than the install
+/// history, and a half-built one would look new. Trusting a database that's missing packages
+/// would mean treating files as unshared when another (unimported) package also installed them.
+func rebuildReceiptDB(at path: String, populate: (String) async throws -> Void) async throws {
     let filemanager = FileManager.default
-    if filemanager.fileExists(atPath: pkgdb) {
-        do {
-            try filemanager.removeItem(atPath: pkgdb)
-        } catch {
-            throw MunkiError("Could not remove out-of-date receipt database.")
+    let tmpPath = path + ".building"
+    func removeFiles(at basePath: String, suffixes: [String]) {
+        for suffix in suffixes {
+            try? filemanager.removeItem(atPath: basePath + suffix)
         }
     }
+    // leftovers from an earlier attempt that didn't finish
+    removeFiles(at: tmpPath, suffixes: ["", "-wal", "-shm", "-journal"])
+    defer { removeFiles(at: tmpPath, suffixes: ["", "-wal", "-shm", "-journal"]) }
 
-    let conn = try SQL3Connection(pkgdb)
+    let conn = try SQL3Connection(tmpPath)
     try conn.execute("PRAGMA journal_mode = WAL;")
     try conn.execute("PRAGMA synchronous = normal;")
     try createReceiptDBTables(conn)
     try conn.close()
-    try await importFromPkgutil()
+
+    try await populate(tmpPath)
+
+    // make sure everything is in the main database file, not just the write-ahead log
+    let checkpointConn = try SQL3Connection(tmpPath)
+    try checkpointConn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    try checkpointConn.close()
+
+    // Log files that belong to the old database must not be applied to the new one
+    removeFiles(at: path, suffixes: ["-wal", "-shm", "-journal"])
+    // rename() atomically replaces the old database
+    if rename(tmpPath, path) != 0 {
+        throw MunkiError("Could not replace out-of-date receipt database: \(String(cString: strerror(errno)))")
+    }
 }
 
 /// Prepares a list of values for use in a SQL query

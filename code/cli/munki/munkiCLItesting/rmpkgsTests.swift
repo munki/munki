@@ -52,7 +52,8 @@ private final class ScratchReceiptDB {
 
     /// Runs a query that returns a single integer
     func count(_ query: String) throws -> Int {
-        let conn = try SQL3Connection(path, readOnly: true)
+        // (a read-only open of a WAL database fails if its -wal and -shm files don't exist)
+        let conn = try SQL3Connection(path)
         defer { try? conn.close() }
         let statement = try SQL3Statement(connection: conn, SQLString: query)
         guard statement.step() == SQL3Status.row else {
@@ -210,3 +211,150 @@ struct receiptDatabaseTests {
         #expect(try getPkgKeysFromPkgDB(pkgids: ["com.example.pkgB"]).count == 1)
     }
 }
+
+private struct ImportFailure: Error {}
+
+// Part of receiptDatabaseTests, because these tests also use pkgDBPathOverride and
+// serialization only applies to tests in the same suite
+extension receiptDatabaseTests {
+    /// A scratch directory with a receipt database path inside it
+    private final class Scratch {
+        let directory: String
+        let path: String
+
+        init() throws {
+            directory = (NSTemporaryDirectory() as NSString)
+                .appendingPathComponent("rmpkgsRebuildTests-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            path = (directory as NSString).appendingPathComponent("b.receiptdb")
+            pkgDBPathOverride = path
+        }
+
+        deinit {
+            pkgDBPathOverride = nil
+            try? FileManager.default.removeItem(atPath: directory)
+        }
+
+        var filesInDirectory: [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).sorted()
+        }
+
+        func pkgids() throws -> [String] {
+            // (a read-only open of a WAL database fails if its -wal and -shm files don't exist)
+            let conn = try SQL3Connection(path)
+            defer { try? conn.close() }
+            let statement = try SQL3Statement(connection: conn, SQLString: "SELECT pkgid FROM pkgs ORDER BY pkgid")
+            var ids = [String]()
+            while statement.step() == SQL3Status.row {
+                ids.append(statement.text(column: 0))
+            }
+            return ids
+        }
+    }
+
+    private func addPkg(_ pkgid: String, to dbPath: String) throws {
+        try insertPkgDataIntoPkgDB(
+            pkgdata: PkgData(timestamp: 1_700_000_000, pkgid: pkgid, version: "1.0", ppath: "", files: ["opt/\(pkgid)"]),
+            dbPath: dbPath
+        )
+    }
+
+    @Test func successfulRebuildReplacesTheDatabase() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { dbPath in
+            try addPkg("com.example.one", to: dbPath)
+            try addPkg("com.example.two", to: dbPath)
+        }
+        // nothing but the database is left in the directory
+        // (check before reading it back, since reading a WAL database creates -shm/-wal files)
+        #expect(scratch.filesInDirectory == ["b.receiptdb"])
+        #expect(try scratch.pkgids() == ["com.example.one", "com.example.two"])
+    }
+
+    @Test func successfulRebuildReplacesAnOlderDatabase() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.old", to: $0) }
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.new", to: $0) }
+        #expect(try scratch.pkgids() == ["com.example.new"])
+    }
+
+    @Test func failedRebuildLeavesNoDatabaseWhenThereWasNone() async throws {
+        let scratch = try Scratch()
+        await #expect(throws: ImportFailure.self) {
+            try await rebuildReceiptDB(at: scratch.path) { dbPath in
+                try addPkg("com.example.one", to: dbPath)
+                throw ImportFailure()
+            }
+        }
+        // no half-built database that would look up to date
+        #expect(scratch.filesInDirectory.isEmpty)
+        #expect(shouldRebuildReceiptDB())
+    }
+
+    @Test func failedRebuildKeepsTheExistingDatabase() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.good", to: $0) }
+        await #expect(throws: ImportFailure.self) {
+            try await rebuildReceiptDB(at: scratch.path) { dbPath in
+                try addPkg("com.example.partial", to: dbPath)
+                throw ImportFailure()
+            }
+        }
+        #expect(scratch.filesInDirectory == ["b.receiptdb"])
+        #expect(try scratch.pkgids() == ["com.example.good"])
+    }
+
+    @Test func cancelledRebuildPropagatesCancellationAndCleansUp() async throws {
+        let scratch = try Scratch()
+        await #expect(throws: UserCancelled.self) {
+            try await rebuildReceiptDB(at: scratch.path) { dbPath in
+                try addPkg("com.example.one", to: dbPath)
+                throw UserCancelled()
+            }
+        }
+        #expect(scratch.filesInDirectory.isEmpty)
+    }
+
+    @Test func leftoversFromAnInterruptedRebuildAreCleanedUp() async throws {
+        let scratch = try Scratch()
+        // pretend an earlier run was killed partway through
+        for suffix in ["", "-wal", "-shm"] {
+            try Data("junk".utf8).write(to: URL(fileURLWithPath: scratch.path + ".building" + suffix))
+        }
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.one", to: $0) }
+        #expect(scratch.filesInDirectory == ["b.receiptdb"])
+        #expect(try scratch.pkgids() == ["com.example.one"])
+    }
+
+    @Test func logFilesOfTheOldDatabaseAreNotCarriedOver() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.old", to: $0) }
+        // an old database's write-ahead log must not be replayed into the new database
+        try Data("stale".utf8).write(to: URL(fileURLWithPath: scratch.path + "-wal"))
+        try Data("stale".utf8).write(to: URL(fileURLWithPath: scratch.path + "-shm"))
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.new", to: $0) }
+        #expect(scratch.filesInDirectory == ["b.receiptdb"])
+        #expect(try scratch.pkgids() == ["com.example.new"])
+    }
+
+    @Test func rebuiltDatabaseIsInWriteAheadLogMode() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { try addPkg("com.example.one", to: $0) }
+        let conn = try SQL3Connection(scratch.path)
+        defer { try? conn.close() }
+        let statement = try SQL3Statement(connection: conn, SQLString: "PRAGMA journal_mode")
+        #expect(statement.step() == SQL3Status.row)
+        #expect(statement.text(column: 0) == "wal")
+    }
+
+    @Test func rebuiltDatabaseWorksWithTheQueryFunctions() async throws {
+        let scratch = try Scratch()
+        try await rebuildReceiptDB(at: scratch.path) { dbPath in
+            try addPkg("com.example.one", to: dbPath)
+            try addPkg("com.example.two", to: dbPath)
+        }
+        let keys = try getPkgKeysFromPkgDB(pkgids: ["com.example.one"])
+        #expect(try getPathsToRemove(pkgKeys: keys) == ["opt/com.example.one"])
+    }
+}
+
