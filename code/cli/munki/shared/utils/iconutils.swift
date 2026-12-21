@@ -102,11 +102,18 @@ func convertIconToPNG(iconPath: String,
     return false
 }
 
-/// Finds the icon file for app_path. Returns a path or nil
+/// Finds the icon file for app_path. Returns a path or nil.
+/// The app is not trusted. Its Info.plist names the icon file and its files can be symlinks, so
+/// anything that doesn't resolve to a place inside the app bundle is ignored. Otherwise an
+/// app could make us read (and then upload) an image from anywhere on this machine.
 func findIconForApp(_ appPath: String) -> String? {
     guard pathIsDirectory(appPath, followSymlinks: true) else { return nil }
     let infoPlistPath = (appPath as NSString).appendingPathComponent("Contents/Info.plist")
-    guard let info = try? readPlist(fromFile: infoPlistPath) as? PlistDict else { return nil }
+    guard pathResolvesInside(infoPlistPath, directory: appPath),
+          let info = try? readPlist(fromFile: infoPlistPath) as? PlistDict
+    else {
+        return nil
+    }
     let appName = (appPath as NSString).lastPathComponent
     var iconFilename = info["CFBundleIconFile"] as? String ?? info["CFBundleIconName"] as? String ?? appName
     if (iconFilename as NSString).pathExtension.isEmpty {
@@ -115,10 +122,17 @@ func findIconForApp(_ appPath: String) -> String? {
     let iconPath = (appPath as NSString).appendingPathComponent(
         "Contents/Resources/\(iconFilename)"
     )
-    if pathIsRegularFile(iconPath) || pathIsSymlink(iconPath) {
-        return iconPath
+    guard pathIsRegularFile(iconPath) || pathIsSymlink(iconPath) else {
+        return nil
     }
-    return nil
+    guard pathResolvesInside(iconPath, directory: appPath) else {
+        // either it's a dangling symlink, or it points outside the app
+        if canonicalPath(iconPath) != nil {
+            printStderr("Ignoring icon outside the application: \(printableArchiveMemberName(iconPath))")
+        }
+        return nil
+    }
+    return iconPath
 }
 
 // MARK: extracting application bits from package archives

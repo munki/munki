@@ -169,6 +169,26 @@ func getAbsolutePath(_ path: String) -> String {
     return ((composedPath as NSString).standardizingPath as NSString).resolvingSymlinksInPath
 }
 
+/// Returns the canonical form of `path`, with every symlink and "." and ".." resolved,
+/// or nil if the path doesn't exist
+func canonicalPath(_ path: String) -> String? {
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+    guard realpath(path, &buffer) != nil else { return nil }
+    return String(cString: buffer)
+}
+
+/// Returns true if `path`, after resolving every symlink and ".." in it, is inside `directory`
+/// (which is resolved too). A path that doesn't exist is not inside anything.
+func pathResolvesInside(_ path: String, directory: String) -> Bool {
+    guard let resolvedPath = canonicalPath(path),
+          let resolvedDirectory = canonicalPath(directory)
+    else {
+        return false
+    }
+    let prefix = resolvedDirectory.hasSuffix("/") ? resolvedDirectory : resolvedDirectory + "/"
+    return resolvedPath.hasPrefix(prefix)
+}
+
 /// Remove items in dirPath that aren't in the keepList
 func cleanUpDir(_ dirPath: String, keeping keepList: [String]) {
     if !pathIsDirectory(dirPath) {

@@ -88,8 +88,8 @@ private final class Scratch {
     let exportDir: String
 
     init() throws {
-        // (resolve symlinks so paths match what the tools report, like /var vs /private/var)
-        let temp = (NSTemporaryDirectory() as NSString).resolvingSymlinksInPath
+        // (use the canonical path, so paths match what the tools report: /private/var, not /var)
+        let temp = canonicalPath(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
         root = (temp as NSString).appendingPathComponent("iconutilsTests-\(UUID().uuidString)")
         exportDir = root + "/export"
         try FileManager.default.createDirectory(atPath: exportDir, withIntermediateDirectories: true)
@@ -431,5 +431,184 @@ struct extractAppBitsFromAppleArchiveTests {
         let archive = try makeAppleArchive(scratch, files: ["usr/bin/tool": "tool"])
         #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
         #expect(scratch.extracted.isEmpty)
+    }
+}
+
+// MARK: finding an app's icon
+
+struct findIconForAppTests {
+    /// Makes an app bundle in the scratch directory and returns its path
+    private func makeApp(
+        _ scratch: Scratch,
+        name: String = "Demo",
+        info: PlistDict? = ["CFBundleIconFile": "AppIcon"],
+        icons: [String: String] = ["AppIcon.icns": "icon"]
+    ) throws -> String {
+        let app = scratch.root + "/\(name).app"
+        try FileManager.default.createDirectory(atPath: app + "/Contents/Resources", withIntermediateDirectories: true)
+        if let info {
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: URL(fileURLWithPath: app + "/Contents/Info.plist"))
+        }
+        for (iconName, contents) in icons {
+            try contents.write(toFile: app + "/Contents/Resources/" + iconName, atomically: true, encoding: .utf8)
+        }
+        return app
+    }
+
+    // MARK: ordinary apps
+
+    @Test func findsTheIconNamedByCFBundleIconFileAddingTheExtension() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch)
+        #expect(findIconForApp(app) == app + "/Contents/Resources/AppIcon.icns")
+    }
+
+    @Test func findsTheIconWhenTheNameHasAnExtension() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, info: ["CFBundleIconFile": "Custom.icns"], icons: ["Custom.icns": "icon"])
+        #expect(findIconForApp(app) == app + "/Contents/Resources/Custom.icns")
+    }
+
+    @Test func usesCFBundleIconNameWhenThereIsNoCFBundleIconFile() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, info: ["CFBundleIconName": "Named"], icons: ["Named.icns": "icon"])
+        #expect(findIconForApp(app) == app + "/Contents/Resources/Named.icns")
+    }
+
+    @Test func fallsBackToTheNameOfTheApp() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, name: "Plain", info: [:], icons: ["Plain.app.icns": "icon"])
+        // the fallback is the app's file name, "Plain.app", which already has an extension
+        #expect(findIconForApp(app) == nil)
+        try "icon".write(toFile: app + "/Contents/Resources/Plain.app", atomically: true, encoding: .utf8)
+        #expect(findIconForApp(app) == app + "/Contents/Resources/Plain.app")
+    }
+
+    @Test func noIconFileMeansNoIcon() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, icons: [:])
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func aMissingInfoPlistMeansNoIcon() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, info: nil)
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func somethingThatIsNotADirectoryMeansNoIcon() throws {
+        let scratch = try Scratch()
+        try "x".write(toFile: scratch.root + "/file.app", atomically: true, encoding: .utf8)
+        #expect(findIconForApp(scratch.root + "/file.app") == nil)
+        #expect(findIconForApp(scratch.root + "/missing.app") == nil)
+    }
+
+    @Test func aSymlinkInsideTheBundleIsFollowed() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, info: ["CFBundleIconFile": "Link"], icons: ["Real.icns": "icon"])
+        try FileManager.default.createSymbolicLink(
+            atPath: app + "/Contents/Resources/Link.icns", withDestinationPath: "Real.icns"
+        )
+        #expect(findIconForApp(app) == app + "/Contents/Resources/Link.icns")
+    }
+
+    @Test func aDotDotThatStaysInsideTheBundleIsFine() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, info: ["CFBundleIconFile": "../Resources/AppIcon.icns"])
+        #expect(findIconForApp(app) != nil)
+    }
+
+    @Test func anAppThatIsItselfASymlinkToTheRealBundleWorks() throws {
+        let scratch = try Scratch()
+        let real = try makeApp(scratch, name: "Real")
+        let link = scratch.root + "/Link.app"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        #expect(findIconForApp(link) == link + "/Contents/Resources/AppIcon.icns")
+    }
+
+    // MARK: apps that try to make us read something else
+
+    private func plantOutsideImage(_ scratch: Scratch) throws -> String {
+        let outside = scratch.root + "/private-image.heic"
+        try "PRIVATE".write(toFile: outside, atomically: true, encoding: .utf8)
+        return outside
+    }
+
+    // This used to return the path, and ImageIO would then read the image it points at
+    @Test func aSymlinkToAFileOutsideTheBundleIsIgnored() throws {
+        let scratch = try Scratch()
+        let outside = try plantOutsideImage(scratch)
+        let app = try makeApp(scratch, icons: [:])
+        try FileManager.default.createSymbolicLink(atPath: app + "/Contents/Resources/AppIcon.icns", withDestinationPath: outside)
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func aChainOfSymlinksThatEndsOutsideTheBundleIsIgnored() throws {
+        let scratch = try Scratch()
+        let outside = try plantOutsideImage(scratch)
+        let app = try makeApp(scratch, icons: [:])
+        try FileManager.default.createSymbolicLink(atPath: app + "/Contents/Resources/Hop.icns", withDestinationPath: outside)
+        try FileManager.default.createSymbolicLink(atPath: app + "/Contents/Resources/AppIcon.icns", withDestinationPath: "Hop.icns")
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func aResourcesDirectoryThatIsASymlinkOutsideTheBundleIsIgnored() throws {
+        let scratch = try Scratch()
+        let elsewhere = scratch.root + "/elsewhere"
+        try FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+        try "icon".write(toFile: elsewhere + "/AppIcon.icns", atomically: true, encoding: .utf8)
+        let app = try makeApp(scratch, icons: [:])
+        try FileManager.default.removeItem(atPath: app + "/Contents/Resources")
+        try FileManager.default.createSymbolicLink(atPath: app + "/Contents/Resources", withDestinationPath: elsewhere)
+        #expect(findIconForApp(app) == nil)
+    }
+
+    // an icon name from the app's own Info.plist can climb out of the bundle without any symlink
+    @Test func anIconNameWithDotDotThatLeavesTheBundleIsIgnored() throws {
+        let scratch = try Scratch()
+        _ = try plantOutsideImage(scratch)
+        // from Demo.app/Contents/Resources: up to Contents, Demo.app, and the scratch directory
+        let app = try makeApp(scratch, info: ["CFBundleIconFile": "../../../private-image.heic"], icons: [:])
+        #expect(FileManager.default.fileExists(atPath: app + "/Contents/Resources/../../../private-image.heic"))
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func anAbsoluteIconNameCannotReachOutsideTheBundle() throws {
+        let scratch = try Scratch()
+        let outside = try plantOutsideImage(scratch)
+        let app = try makeApp(scratch, info: ["CFBundleIconFile": outside], icons: [:])
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func aSiblingDirectoryWhoseNameStartsLikeTheAppIsOutside() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, icons: [:])
+        let sibling = app + "-evil"
+        try FileManager.default.createDirectory(atPath: sibling, withIntermediateDirectories: true)
+        try "icon".write(toFile: sibling + "/x.icns", atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            atPath: app + "/Contents/Resources/AppIcon.icns", withDestinationPath: sibling + "/x.icns"
+        )
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func aDanglingSymlinkIsIgnored() throws {
+        let scratch = try Scratch()
+        let app = try makeApp(scratch, icons: [:])
+        try FileManager.default.createSymbolicLink(
+            atPath: app + "/Contents/Resources/AppIcon.icns", withDestinationPath: scratch.root + "/nowhere"
+        )
+        #expect(findIconForApp(app) == nil)
+    }
+
+    @Test func anInfoPlistThatIsASymlinkOutsideTheBundleIsNotRead() throws {
+        let scratch = try Scratch()
+        let outsidePlist = scratch.root + "/other.plist"
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIconFile": "AppIcon"], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: outsidePlist))
+        let app = try makeApp(scratch, info: nil)
+        try FileManager.default.createSymbolicLink(atPath: app + "/Contents/Info.plist", withDestinationPath: outsidePlist)
+        #expect(findIconForApp(app) == nil)
     }
 }

@@ -16,6 +16,7 @@
 //  See the License for the specific language governing permissions and
 //  limitations under the License.
 
+import Foundation
 import Testing
 
 struct pathExistsTests {
@@ -316,5 +317,84 @@ struct verifyPathOwnershipAndPermissionsTests {
     /// /private/tmp is world-writable
     @Test func tmpDirIsFalse() {
         #expect(verifyPathOwnershipAndPermissions("/private/tmp") == false)
+    }
+}
+
+// MARK: canonicalPath and pathResolvesInside
+
+/// A scratch directory, with an "export" directory inside it, that is removed when we're done.
+/// Its path is the canonical one, so it matches what canonicalPath() reports (/private/var, not /var).
+private final class PathTestDir {
+    let root: String
+    let exportDir: String
+
+    init() throws {
+        let temp = canonicalPath(NSTemporaryDirectory()) ?? NSTemporaryDirectory()
+        root = (temp as NSString).appendingPathComponent("fileUtilsTests-\(UUID().uuidString)")
+        exportDir = root + "/export"
+        try FileManager.default.createDirectory(atPath: exportDir, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(atPath: root)
+    }
+}
+
+struct canonicalPathTests {
+    @Test func aPathThatDoesNotExistHasNoCanonicalPath() throws {
+        let scratch = try PathTestDir()
+        #expect(canonicalPath(scratch.root + "/nope") == nil)
+    }
+
+    @Test func symlinksAndDotDotAreResolved() throws {
+        let scratch = try PathTestDir()
+        let real = scratch.root + "/real"
+        try FileManager.default.createDirectory(atPath: real + "/sub", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: scratch.root + "/link", withDestinationPath: real)
+        // "link/sub/.." is "real", not "root"
+        #expect(canonicalPath(scratch.root + "/link/sub/..") == real)
+    }
+}
+
+struct pathResolvesInsideTests {
+    @Test func aFileInsideTheDirectoryIsInside() throws {
+        let scratch = try PathTestDir()
+        try FileManager.default.createDirectory(atPath: scratch.root + "/dir/sub", withIntermediateDirectories: true)
+        try "x".write(toFile: scratch.root + "/dir/sub/file", atomically: true, encoding: .utf8)
+        #expect(pathResolvesInside(scratch.root + "/dir/sub/file", directory: scratch.root + "/dir"))
+    }
+
+    @Test func theDirectoryItselfIsNotInsideItself() throws {
+        let scratch = try PathTestDir()
+        #expect(!pathResolvesInside(scratch.exportDir, directory: scratch.exportDir))
+    }
+
+    @Test func aSiblingWhoseNameStartsTheSameWayIsNotInside() throws {
+        let scratch = try PathTestDir()
+        try FileManager.default.createDirectory(atPath: scratch.root + "/app", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: scratch.root + "/app-evil", withIntermediateDirectories: true)
+        try "x".write(toFile: scratch.root + "/app-evil/file", atomically: true, encoding: .utf8)
+        #expect(!pathResolvesInside(scratch.root + "/app-evil/file", directory: scratch.root + "/app"))
+    }
+
+    @Test func aPathThatDoesNotExistIsNotInside() throws {
+        let scratch = try PathTestDir()
+        #expect(!pathResolvesInside(scratch.exportDir + "/nope", directory: scratch.exportDir))
+    }
+
+    @Test func dotDotThatLeavesTheDirectoryIsNotInside() throws {
+        let scratch = try PathTestDir()
+        try "x".write(toFile: scratch.root + "/outside", atomically: true, encoding: .utf8)
+        #expect(!pathResolvesInside(scratch.exportDir + "/../outside", directory: scratch.exportDir))
+    }
+
+    @Test func aSymlinkToSomewhereElseIsJudgedByWhereItGoes() throws {
+        let scratch = try PathTestDir()
+        try "x".write(toFile: scratch.root + "/outside", atomically: true, encoding: .utf8)
+        try "y".write(toFile: scratch.exportDir + "/inside", atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: scratch.exportDir + "/toOutside", withDestinationPath: scratch.root + "/outside")
+        try FileManager.default.createSymbolicLink(atPath: scratch.exportDir + "/toInside", withDestinationPath: "inside")
+        #expect(!pathResolvesInside(scratch.exportDir + "/toOutside", directory: scratch.exportDir))
+        #expect(pathResolvesInside(scratch.exportDir + "/toInside", directory: scratch.exportDir))
     }
 }
