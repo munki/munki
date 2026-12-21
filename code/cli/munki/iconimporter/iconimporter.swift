@@ -208,8 +208,10 @@ func findItemsToCheck(_ repo: Repo, items: [String] = []) async -> [PlistDict] {
 }
 
 /// Generate PNGs from either pkgs or disk images containing applications
-func generatePNGsFromMunkiItems(_ repo: Repo, force: Bool = false, items: [String] = []) async {
-    let iconsList = await (try? repo.list("icons")) ?? []
+func generatePNGsFromMunkiItems(_ repo: Repo, force: Bool = false, items: [String] = []) async throws {
+    // clean up any temp files we may have generated during this run
+    defer { TempDir.shared.cleanUp() }
+    let iconsToKeep = try await existingIconsToKeep(repo: repo, force: force)
     let itemList = await findItemsToCheck(repo, items: items)
     for item in itemList {
         let itemName = item.getString(for: "name", fallback: "UNKNOWN")
@@ -219,7 +221,7 @@ func generatePNGsFromMunkiItems(_ repo: Repo, force: Bool = false, items: [Strin
         if iconNameExt.isEmpty {
             iconName += ".png"
         }
-        if iconsList.contains(iconName), !force {
+        if iconsToKeep.contains(iconName) {
             print("Found existing icon at \(iconName)")
             continue
         }
@@ -234,8 +236,6 @@ func generatePNGsFromMunkiItems(_ repo: Repo, force: Bool = false, items: [Strin
             print("\tCan't process installer type: \(installerType)")
         }
     }
-    // clean up any temp files we may have generated during this run
-    TempDir.shared.cleanUp()
 }
 
 // MARK: options and main run command
@@ -293,12 +293,18 @@ struct IconImporter: AsyncParsableCommand {
     }
 
     mutating func run() async throws {
+        let repo: Repo
         do {
-            let repo = try repoConnect(url: repoURL, plugin: plugin)
-            await generatePNGsFromMunkiItems(repo, force: force, items: item)
+            repo = try repoConnect(url: repoURL, plugin: plugin)
         } catch {
             printStderr("Could not connect to the munki repo: \(error.localizedDescription)")
             throw ExitCode(-1)
+        }
+        do {
+            try await generatePNGsFromMunkiItems(repo, force: force, items: item)
+        } catch {
+            printStderr("\(error.localizedDescription)")
+            throw ExitCode(1)
         }
     }
 }
