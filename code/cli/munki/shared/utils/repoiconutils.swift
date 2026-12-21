@@ -39,3 +39,36 @@ func existingIconsToKeep(repo: Repo, force: Bool) async throws -> Set<String> {
         )
     }
 }
+
+/// The extensions the Munki client recognizes as image file names (updatecheck/download.py).
+/// Any other extension, including none, gets ".png" added.
+let ICON_KNOWN_EXTENSIONS: Set<String> = [
+    ".bmp", ".gif", ".icns", ".jpg", ".jpeg", ".png", ".psd", ".tga", ".tif", ".tiff", ".yuv",
+]
+
+/// The extension of the last component of `path`, including the dot, as Python's
+/// os.path.splitext() sees it: dots at the start of a file name don't start an extension,
+/// so ".png" and ".hidden" have none. Returns "" if there isn't one.
+func pathExtensionLikePython(_ path: String) -> String {
+    let fileName = path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+    let afterLeadingDots = fileName.drop(while: { $0 == "." })
+    guard let dot = afterLeadingDots.lastIndex(of: ".") else {
+        return ""
+    }
+    return String(afterLeadingDots[dot...])
+}
+
+/// Returns the name of the icon in the repo's "icons" that Munki clients look for to show
+/// this item, following the client's own rule: the item's `icon_name`, or its `name` if there's
+/// no icon_name or it's empty, plus ".png" unless that already ends in a known image extension.
+/// (So "Node.js" is "Node.js.png", but "Foo.icns" is left alone. Extensions are case sensitive,
+/// as they are in the client: "Foo.PNG" becomes "Foo.PNG.png".)
+func clientIconName(for item: PlistDict) -> String {
+    let itemName = item.getString(for: "name", fallback: "UNKNOWN")
+    var iconName = item.getString(for: "icon_name", fallback: itemName)
+    if !ICON_KNOWN_EXTENSIONS.contains(pathExtensionLikePython(iconName)) {
+        iconName += ".png"
+    }
+    return iconName
+}
+

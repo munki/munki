@@ -215,12 +215,9 @@ func generatePNGsFromMunkiItems(_ repo: Repo, force: Bool = false, items: [Strin
     let itemList = await findItemsToCheck(repo, items: items)
     for item in itemList {
         let itemName = item.getString(for: "name", fallback: "UNKNOWN")
-        var iconName = item.getString(for: "icon_name", fallback: itemName)
+        // the icon the client would look for, so a custom icon_name is respected
+        let iconName = clientIconName(for: item)
         print("Processing \(itemName)...")
-        let iconNameExt = (iconName as NSString).pathExtension
-        if iconNameExt.isEmpty {
-            iconName += ".png"
-        }
         if iconsToKeep.contains(iconName) {
             print("Found existing icon at \(iconName)")
             continue
