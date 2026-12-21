@@ -177,42 +177,12 @@ func generatePNGsFromPkg(_ repo: Repo, item: PlistDict) async {
     }
 }
 
-/// Builds a list of items to check; only the latest version of an item is retained.
-/// If itemlist is given, include items only on that list.
-func findItemsToCheck(_ repo: Repo, items: [String] = []) async -> [PlistDict] {
-    var catalogItems = [PlistDict]()
-    do {
-        let allCatalogData = try await repo.get("catalogs/all")
-        catalogItems = try (readPlist(fromData: allCatalogData)) as? [PlistDict] ?? []
-    } catch {
-        printStderr("Error getting catalog data from repo: \(error.localizedDescription)")
-        return []
-    }
-    var itemDB = [String: PlistDict]()
-    for catalogItem in catalogItems {
-        let itemName = catalogItem["name"] as? String ?? "UNKNOWN"
-        let itemVersion = catalogItem["version"] as? String ?? "UNKNOWN"
-        if !items.isEmpty, !items.contains(itemName) {
-            continue
-        }
-        if !itemDB.keys.contains(itemName) {
-            itemDB[itemName] = catalogItem
-        } else {
-            let dbVersion = itemDB[itemName]?["version"] as? String ?? ""
-            if MunkiVersion(itemVersion) > MunkiVersion(dbVersion) {
-                itemDB[itemName] = catalogItem
-            }
-        }
-    }
-    return Array(itemDB.values)
-}
-
 /// Generate PNGs from either pkgs or disk images containing applications
 func generatePNGsFromMunkiItems(_ repo: Repo, force: Bool = false, items: [String] = []) async throws {
     // clean up any temp files we may have generated during this run
     defer { TempDir.shared.cleanUp() }
     let iconsToKeep = try await existingIconsToKeep(repo: repo, force: force)
-    let itemList = await findItemsToCheck(repo, items: items)
+    let itemList = try await findItemsToCheck(repo, items: items)
     for item in itemList {
         let itemName = item.getString(for: "name", fallback: "UNKNOWN")
         // the icon the client would look for, so a custom icon_name is respected

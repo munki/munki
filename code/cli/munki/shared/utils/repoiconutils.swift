@@ -72,3 +72,38 @@ func clientIconName(for item: PlistDict) -> String {
     return iconName
 }
 
+/// Builds a list of items to check; only the latest version of an item is retained.
+/// If `items` is given, include only items with those names.
+///
+/// Throws if the repo's catalog can't be read or isn't a list of items. Carrying on with an empty
+/// list would look like success, when nothing was checked at all.
+func findItemsToCheck(_ repo: Repo, items: [String] = []) async throws -> [PlistDict] {
+    let catalogItems: [PlistDict]
+    do {
+        let allCatalogData = try await repo.get("catalogs/all")
+        guard let catalog = try readPlist(fromData: allCatalogData) as? [PlistDict] else {
+            throw MunkiError("catalogs/all is not a list of items")
+        }
+        catalogItems = catalog
+    } catch {
+        throw MunkiError("Could not get the catalog data from the repo: \(error.localizedDescription)")
+    }
+    var itemDB = [String: PlistDict]()
+    for catalogItem in catalogItems {
+        let itemName = catalogItem["name"] as? String ?? "UNKNOWN"
+        let itemVersion = catalogItem["version"] as? String ?? "UNKNOWN"
+        if !items.isEmpty, !items.contains(itemName) {
+            continue
+        }
+        if !itemDB.keys.contains(itemName) {
+            itemDB[itemName] = catalogItem
+        } else {
+            let dbVersion = itemDB[itemName]?["version"] as? String ?? ""
+            if MunkiVersion(itemVersion) > MunkiVersion(dbVersion) {
+                itemDB[itemName] = catalogItem
+            }
+        }
+    }
+    return Array(itemDB.values)
+}
+

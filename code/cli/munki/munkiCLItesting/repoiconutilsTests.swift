@@ -31,7 +31,15 @@ private final class ListingRepo: Repo {
         return try listing.get()
     }
 
-    func get(_: String) async throws -> Data { return Data() }
+    /// What get() returns (for catalogs/all)
+    var catalog: Result<Data, Error> = .success(Data())
+    private(set) var gotIdentifiers = [String]()
+
+    func get(_ identifier: String) async throws -> Data {
+        gotIdentifiers.append(identifier)
+        return try catalog.get()
+    }
+
     func get(_: String, toFile _: String) async throws {}
     func put(_: String, content _: Data) async throws {}
     func put(_: String, fromFile _: String) async throws {}
@@ -232,6 +240,132 @@ struct clientIconNameTests {
         #expect(keep.contains(clientIconName(for: ["name": "Node.js"])))
         #expect(keep.contains(clientIconName(for: ["name": "X", "icon_name": "apps/Foo"])))
         #expect(!keep.contains(clientIconName(for: ["name": "Other"])))
+    }
+}
+
+// MARK: reading the catalog
+
+struct findItemsToCheckTests {
+    private func catalogData(_ items: [PlistDict]) throws -> Data {
+        return try PropertyListSerialization.data(fromPropertyList: items, format: .xml, options: 0)
+    }
+
+    private func repo(with items: [PlistDict]) throws -> ListingRepo {
+        let repo = try ListingRepo("")
+        repo.catalog = try .success(catalogData(items))
+        return repo
+    }
+
+    /// names and versions of what was found, so tests don't depend on the order
+    private func summary(_ items: [PlistDict]) -> [String] {
+        return items.map { "\($0["name"] as? String ?? "?") \($0["version"] as? String ?? "?")" }.sorted()
+    }
+
+    @Test func readsTheCatalogsAllList() async throws {
+        let repo = try repo(with: [])
+        _ = try await findItemsToCheck(repo)
+        #expect(repo.gotIdentifiers == ["catalogs/all"])
+    }
+
+    @Test func returnsEachItem() async throws {
+        let repo = try repo(with: [["name": "A", "version": "1"], ["name": "B", "version": "2"]])
+        #expect(summary(try await findItemsToCheck(repo)) == ["A 1", "B 2"])
+    }
+
+    @Test func keepsOnlyTheLatestVersionOfEachItem() async throws {
+        let repo = try repo(with: [
+            ["name": "A", "version": "1.9"],
+            ["name": "A", "version": "1.10"],
+            ["name": "A", "version": "1.2"],
+            ["name": "B", "version": "3"],
+        ])
+        #expect(summary(try await findItemsToCheck(repo)) == ["A 1.10", "B 3"])
+    }
+
+    @Test func theOrderInTheCatalogDoesNotMatterForWhichVersionIsKept() async throws {
+        let forward = try repo(with: [["name": "A", "version": "1.0"], ["name": "A", "version": "2.0"]])
+        let backward = try repo(with: [["name": "A", "version": "2.0"], ["name": "A", "version": "1.0"]])
+        #expect(summary(try await findItemsToCheck(forward)) == ["A 2.0"])
+        #expect(summary(try await findItemsToCheck(backward)) == ["A 2.0"])
+    }
+
+    @Test func canBeLimitedToTheNamedItems() async throws {
+        let repo = try repo(with: [
+            ["name": "A", "version": "1"], ["name": "B", "version": "1"], ["name": "C", "version": "1"],
+        ])
+        #expect(summary(try await findItemsToCheck(repo, items: ["A", "C"])) == ["A 1", "C 1"])
+    }
+
+    @Test func namesThatAreNotInTheCatalogFindNothingAndAreNotAnError() async throws {
+        let repo = try repo(with: [["name": "A", "version": "1"]])
+        #expect(try await findItemsToCheck(repo, items: ["Missing"]).isEmpty)
+    }
+
+    @Test func anEmptyCatalogIsNotAnError() async throws {
+        let repo = try repo(with: [])
+        #expect(try await findItemsToCheck(repo).isEmpty)
+    }
+
+    @Test func itemsWithNoNameAreGroupedTogether() async throws {
+        let repo = try repo(with: [["version": "1"], ["version": "2"]])
+        #expect(try await findItemsToCheck(repo).count == 1)
+    }
+
+    // MARK: a catalog we can't use is an error, not an empty list
+
+    @Test func aCatalogThatCannotBeFetchedIsAnError() async throws {
+        let repo = try ListingRepo("")
+        repo.catalog = .failure(NetworkDown())
+        await #expect(throws: MunkiError.self) {
+            _ = try await findItemsToCheck(repo)
+        }
+    }
+
+    @Test func theErrorSaysWhatFailedAndWhy() async throws {
+        let repo = try ListingRepo("")
+        repo.catalog = .failure(NetworkDown())
+        do {
+            _ = try await findItemsToCheck(repo)
+            Issue.record("Expected an error")
+        } catch {
+            #expect(error.localizedDescription.contains("catalog"))
+            #expect(error.localizedDescription.contains("the network is down"))
+        }
+    }
+
+    @Test func dataThatIsNotAPlistIsAnError() async throws {
+        let repo = try ListingRepo("")
+        repo.catalog = .success(Data("this is not a plist".utf8))
+        await #expect(throws: MunkiError.self) {
+            _ = try await findItemsToCheck(repo)
+        }
+    }
+
+    @Test func emptyDataIsAnError() async throws {
+        let repo = try ListingRepo("")
+        repo.catalog = .success(Data())
+        await #expect(throws: MunkiError.self) {
+            _ = try await findItemsToCheck(repo)
+        }
+    }
+
+    @Test func aPlistThatIsNotAListIsAnErrorAndNotAnEmptyList() async throws {
+        let repo = try ListingRepo("")
+        repo.catalog = try .success(PropertyListSerialization.data(fromPropertyList: ["name": "A"], format: .xml, options: 0))
+        do {
+            _ = try await findItemsToCheck(repo)
+            Issue.record("Expected an error")
+        } catch {
+            #expect(error.localizedDescription.contains("not a list of items"))
+        }
+    }
+
+    @Test func aListThatIsNotOfItemsIsAnError() async throws {
+        let repo = try ListingRepo("")
+        repo.catalog = try .success(PropertyListSerialization.data(fromPropertyList: ["A", "B"], format: .xml, options: 0))
+        await #expect(throws: MunkiError.self) {
+            _ = try await findItemsToCheck(repo)
+        }
     }
 }
 
