@@ -104,6 +104,8 @@ func findItemsToCheck(_ repo: Repo, items: [String] = []) async throws -> [Plist
             }
         }
     }
-    return Array(itemDB.values)
+    // (sorted by name: a dictionary's order changes from run to run, and we want the same
+    // output, in the same order, every time)
+    return itemDB.keys.sorted().compactMap { itemDB[$0] }
 }
 
