@@ -304,11 +304,13 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
             "/usr/sbin/pkgutil", arguments: ["--expand", pkgPath, expandedPkgPath]
         )
         if expandResult.exitcode == 0 {
-            for pkg in pkgDict.keys {
+            // (sorted: a dictionary's order changes from run to run, and the order the icons are
+            // found in decides their names, like Foo_1 and Foo_2)
+            for pkg in pkgDict.keys.sorted() {
                 let archivePath = (expandedPkgPath as NSString).appendingPathComponent("\(pkg)/Payload")
                 let err = extractAppBitsFromPkgArchive(archivePath, exportDir: exportTmp)
                 if err == 0 {
-                    if let infoPaths = pkgDict[pkg] {
+                    if let infoPaths = pkgDict[pkg]?.sorted() {
                         for infoPath in infoPaths {
                             let fullPath = (exportTmp as NSString).appendingPathComponent(infoPath)
                             let appPath = ((fullPath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
@@ -382,12 +384,13 @@ func extractAppIconsFromBundlePkg(_ pkgPath: String) -> [String] {
     var iconPaths = [String]()
     let pkgDict = findInfoPlistPathsInBundlePkg(pkgPath)
     if let exportTmp = TempDir.shared.makeTempDir() {
-        for pkg in pkgDict.keys {
+        // (sorted so the icons come back in the same order every time; see extractAppIconsFromFlatPkg)
+        for pkg in pkgDict.keys.sorted() {
             let archivePath = (pkg as NSString).appendingPathComponent("Contents/Archive.pax.gz")
             if pathIsRegularFile(archivePath) {
                 let err = extractAppBitsFromPkgArchive(archivePath, exportDir: exportTmp)
                 if err == 0,
-                   let infoPaths = pkgDict[pkg]
+                   let infoPaths = pkgDict[pkg]?.sorted()
                 {
                     for infoPath in infoPaths {
                         let fullPath = ((exportTmp as NSString).appendingPathComponent(infoPath) as NSString).standardizingPath
