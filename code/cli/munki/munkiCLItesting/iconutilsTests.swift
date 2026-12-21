@@ -706,3 +706,143 @@ struct bundlePkgIconTests {
         #expect(findInfoPlistPathsInBundlePkg(meta).isEmpty)
     }
 }
+
+// MARK: cleaning up after pkgutil --bom
+
+struct pkgutilBomDirectoryTests {
+    @Test func aBomDirectlyInTheTemporaryDirectory() {
+        #expect(
+            pkgutilBomDirectory(for: "/tmp/Foo.pkg.boms.AbC123/Bom", pkgPath: "/some/where/Foo.pkg")
+                == "/tmp/Foo.pkg.boms.AbC123"
+        )
+    }
+
+    @Test func aBomInsideAComponentOfADistributionPackage() {
+        #expect(
+            pkgutilBomDirectory(for: "/tmp/Foo.pkg.boms.2Rxa1z/FooComponent.pkg/Bom", pkgPath: "/x/Foo.pkg")
+                == "/tmp/Foo.pkg.boms.2Rxa1z"
+        )
+    }
+
+    @Test func aBomTwoLevelsDown() {
+        #expect(
+            pkgutilBomDirectory(for: "/tmp/Foo.pkg.boms.x/Outer.pkg/Inner.pkg/Bom", pkgPath: "/x/Foo.pkg")
+                == "/tmp/Foo.pkg.boms.x"
+        )
+    }
+
+    @Test func aDirectoryForADifferentPackageIsNotOurs() {
+        #expect(pkgutilBomDirectory(for: "/tmp/Other.pkg.boms.AbC123/Bom", pkgPath: "/x/Foo.pkg") == nil)
+    }
+
+    @Test func namesThatOnlyPartlyMatchAreNotOurs() {
+        for directory in [
+            "Foo.pkg.boms.", // nothing after the dot
+            "Foo.pkg.boms", // no suffix at all
+            "Foo.pkg.boms.Ab-C", // not the characters mkdtemp uses
+            "Foo.pkg.boms.Ab C",
+            "xFoo.pkg.boms.AbC", // starts with something else
+            "Foo.pkg.boms.AbC.old", // ends with something else
+            "Foo.pkgXboms.AbC", // the dots have to be dots
+            "foo.pkg.boms.AbC", // case matters
+        ] {
+            #expect(pkgutilBomDirectory(for: "/tmp/\(directory)/Bom", pkgPath: "/x/Foo.pkg") == nil, "\(directory)")
+        }
+    }
+
+    @Test func packageNamesWithPatternCharactersAreMatchedLiterally() {
+        #expect(
+            pkgutilBomDirectory(for: "/tmp/A+B (1).pkg.boms.xyz/Bom", pkgPath: "/x/A+B (1).pkg")
+                == "/tmp/A+B (1).pkg.boms.xyz"
+        )
+        // "." in the package name is not "any character"
+        #expect(pkgutilBomDirectory(for: "/tmp/AXpkg.boms.xyz/Bom", pkgPath: "/x/A.pkg") == nil)
+    }
+
+    @Test func aBomTooFarBelowIsNotFound() {
+        #expect(
+            pkgutilBomDirectory(for: "/tmp/Foo.pkg.boms.x/a/b/c/Bom", pkgPath: "/x/Foo.pkg") == nil
+        )
+    }
+
+    @Test func pathsWithNoSuchDirectoryAreNotFound() {
+        #expect(pkgutilBomDirectory(for: "/Bom", pkgPath: "/x/Foo.pkg") == nil)
+        #expect(pkgutilBomDirectory(for: "Bom", pkgPath: "/x/Foo.pkg") == nil)
+        #expect(pkgutilBomDirectory(for: "", pkgPath: "/x/Foo.pkg") == nil)
+        #expect(pkgutilBomDirectory(for: "/tmp/Bom", pkgPath: "/x/Foo.pkg") == nil)
+    }
+}
+
+struct flatPkgTemporaryFilesTests {
+    /// Directories pkgutil may have left for `pkgName`, in the places it may have put them
+    private func leftovers(for pkgName: String) -> [String] {
+        var found = [String]()
+        for directory in Set(["/tmp", NSTemporaryDirectory()]) {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+            found += names.filter { $0.hasPrefix(pkgName + ".boms.") }.map { directory + "/" + $0 }
+        }
+        return found
+    }
+
+    /// Makes a component package, with the apps named in `apps`, at `path`
+    private func makeComponentPkg(_ scratch: Scratch, apps: [String], at path: String) throws {
+        let root = scratch.root + "/root-\(UUID().uuidString)"
+        // every package has something in it, even if it has no applications
+        try FileManager.default.createDirectory(atPath: root + "/usr/local/share", withIntermediateDirectories: true)
+        try "readme".write(toFile: root + "/usr/local/share/readme.txt", atomically: true, encoding: .utf8)
+        for app in apps {
+            let contents = "\(root)/Applications/\(app).app/Contents"
+            try FileManager.default.createDirectory(atPath: contents + "/Resources", withIntermediateDirectories: true)
+            let plist = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIconFile</key><string>AppIcon</string></dict></plist>"
+            try plist.write(toFile: contents + "/Info.plist", atomically: true, encoding: .utf8)
+            try "icon of \(app)".write(toFile: contents + "/Resources/AppIcon.icns", atomically: true, encoding: .utf8)
+        }
+        let result = runCLI("/usr/bin/pkgbuild", arguments: [
+            "--root", root, "--identifier", "test.\(UUID().uuidString)", "--version", "1", path,
+        ])
+        try #require(result.exitcode == 0, "pkgbuild failed: \(result.error)")
+    }
+
+    private func iconTexts(_ paths: [String]) -> [String] {
+        return paths.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.sorted()
+    }
+
+    @Test func noTemporaryDirectoryIsLeftBehindForAComponentPackage() throws {
+        let scratch = try Scratch()
+        let name = "iconutilsTests-\(UUID().uuidString).pkg"
+        let pkg = scratch.root + "/" + name
+        try makeComponentPkg(scratch, apps: ["Demo"], at: pkg)
+        defer { for directory in leftovers(for: name) { try? FileManager.default.removeItem(atPath: directory) } }
+
+        #expect(iconTexts(extractAppIconsFromFlatPkg(pkg)) == ["icon of Demo"])
+        #expect(leftovers(for: name).isEmpty, "left behind: \(leftovers(for: name))")
+    }
+
+    @Test func noTemporaryDirectoryIsLeftBehindWhenThereAreNoApplications() throws {
+        let scratch = try Scratch()
+        let name = "iconutilsTests-\(UUID().uuidString).pkg"
+        let pkg = scratch.root + "/" + name
+        try makeComponentPkg(scratch, apps: [], at: pkg)
+        defer { for directory in leftovers(for: name) { try? FileManager.default.removeItem(atPath: directory) } }
+
+        #expect(extractAppIconsFromFlatPkg(pkg).isEmpty)
+        #expect(leftovers(for: name).isEmpty, "left behind: \(leftovers(for: name))")
+    }
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/productbuild")))
+    func noTemporaryDirectoryIsLeftBehindForADistributionPackage() throws {
+        let scratch = try Scratch()
+        let first = scratch.root + "/first.pkg"
+        let second = scratch.root + "/second.pkg"
+        try makeComponentPkg(scratch, apps: ["Alpha"], at: first)
+        try makeComponentPkg(scratch, apps: ["Beta"], at: second)
+        let name = "iconutilsTests-\(UUID().uuidString).pkg"
+        let distribution = scratch.root + "/" + name
+        let build = runCLI("/usr/bin/productbuild", arguments: ["--package", first, "--package", second, distribution])
+        try #require(build.exitcode == 0, "productbuild failed: \(build.error)")
+        defer { for directory in leftovers(for: name) { try? FileManager.default.removeItem(atPath: directory) } }
+
+        #expect(iconTexts(extractAppIconsFromFlatPkg(distribution)) == ["icon of Alpha", "icon of Beta"])
+        #expect(leftovers(for: name).isEmpty, "left behind: \(leftovers(for: name))")
+    }
+}

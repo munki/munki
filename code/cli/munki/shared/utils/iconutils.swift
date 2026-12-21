@@ -254,6 +254,29 @@ func extractAppBitsFromPkgArchive(_ archivePath: String, exportDir: String) -> I
     return 0
 }
 
+/// `pkgutil --bom` extracts a package's BOMs into a new temporary directory named like
+/// "Foo.pkg.boms.AbC123" and leaves it to us to remove. Given the path of one of those BOMs,
+/// returns that directory, or nil if the BOM isn't in a directory with that name.
+/// (The BOM is in it directly, or in a directory for a component of a distribution package.)
+func pkgutilBomDirectory(for bomPath: String, pkgPath: String) -> String? {
+    let escapedName = NSRegularExpression.escapedPattern(for: (pkgPath as NSString).lastPathComponent)
+    guard let nameRegex = try? NSRegularExpression(pattern: "^\(escapedName)\\.boms\\.[A-Za-z0-9]+$") else {
+        return nil
+    }
+    var directory = (bomPath as NSString).deletingLastPathComponent
+    for _ in 0 ..< 3 {
+        if directory.isEmpty || directory == "/" {
+            return nil
+        }
+        let name = (directory as NSString).lastPathComponent
+        if nameRegex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil {
+            return directory
+        }
+        directory = (directory as NSString).deletingLastPathComponent
+    }
+    return nil
+}
+
 /// Extracts application icons from a flat package.
 /// Returns a list of paths to icns files.
 func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
@@ -263,6 +286,14 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
         return [String]()
     }
     let bomFilePaths = result.output.components(separatedBy: .newlines)
+    defer {
+        // pkgutil left the BOMs in a temporary directory for us to clean up
+        for directory in Set(bomFilePaths.compactMap({ pkgutilBomDirectory(for: $0, pkgPath: pkgPath) })) {
+            if pathIsDirectory(directory) {
+                try? FileManager.default.removeItem(atPath: directory)
+            }
+        }
+    }
     var pkgDict = [String: [String]]()
     for bomFile in bomFilePaths {
         // bomfile path is of the form:
