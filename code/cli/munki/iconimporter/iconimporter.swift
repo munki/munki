@@ -33,42 +33,31 @@ func copyIconToRepo(_ repo: Repo, iconname: String, path: String) async {
     }
 }
 
-/// Returns filesystem path to installer item, downloading if needed
-func getInstallerItemPath(repo: Repo, pkginfo: PlistDict) async -> String? {
-    let itemName = pkginfo["name"] as? String ?? "UNKNOWN"
-    guard let installerItem = pkginfo["installer_item_location"] as? String else {
-        printStderr("Could not get installer item location for \(itemName).")
-        return nil
+/// Converts the icon at iconPath to a PNG and copies it to the repo as icons/iconname.png.
+/// The PNG is made in a temporary file, which is removed when we're done.
+func convertAndCopyIconToRepo(_ repo: Repo, iconPath: String, iconname: String) async {
+    guard let iconTemp = tempFile() else {
+        printStderr("\tError converting \(iconPath) to png.")
+        return
     }
-    let installerItemRef = "pkgs/\(installerItem)"
-    // first attempt to ask the repo plugin for the filesystem path to the item
-    if let tempPath = repo.pathFor(installerItemRef) {
-        return tempPath
+    defer { try? FileManager.default.removeItem(atPath: iconTemp) }
+    if convertIconToPNG(iconPath: iconPath, destinationPath: iconTemp) {
+        await copyIconToRepo(repo, iconname: iconname, path: iconTemp)
     } else {
-        // need to download the item from the repo because
-        // we don't have direct filesystem access to it
-        guard let tempFile = tempFile() else {
-            printStderr("Could not get temp file to download \(installerItem).")
-            return nil
-        }
-        do {
-            try await repo.get(installerItemRef, toFile: tempFile)
-            return tempFile
-        } catch {
-            printStderr("Could not download \(installerItem) from repo: \(error.localizedDescription)")
-            return nil
-        }
+        printStderr("\tError converting \(iconPath) to png.")
     }
 }
 
 /// Generate a PNG from a disk image containing an Install macOS app
 func generatePNGFromStartOSInstallItem(_ repo: Repo, item: PlistDict) async {
     let itemName = item["name"] as? String ?? "UNKNOWN"
-    guard let dmgPath = await getInstallerItemPath(repo: repo, pkginfo: item) else {
+    guard let installerItem = await getLocalInstallerItem(repo: repo, pkginfo: item) else {
         printStderr("Skipping.")
         return
     }
-    guard let mountpoint = try? mountdmg(dmgPath) else {
+    // (deferred first so it runs last, after the disk image is unmounted)
+    defer { installerItem.removeIfDownloaded() }
+    guard let mountpoint = try? mountdmg(installerItem.path) else {
         printStderr("Could not mount the disk image for \(itemName). Skipping.")
         return
     }
@@ -87,13 +76,7 @@ func generatePNGFromStartOSInstallItem(_ repo: Repo, item: PlistDict) async {
         print("\tNo application icons found.")
         return
     }
-    if let iconTemp = tempFile(),
-       convertIconToPNG(iconPath: iconPath, destinationPath: iconTemp)
-    {
-        await copyIconToRepo(repo, iconname: itemName, path: iconTemp)
-    } else {
-        printStderr("\tError converting \(iconPath) to png.")
-    }
+    await convertAndCopyIconToRepo(repo, iconPath: iconPath, iconname: itemName)
 }
 
 /// Generate a PNG from a disk image containing an application
@@ -101,11 +84,13 @@ func generatePNGFromStartOSInstallItem(_ repo: Repo, item: PlistDict) async {
 // (Python version just picks the first one, so that would be an enhancement)
 func generatePNGFromDMGItem(_ repo: Repo, item: PlistDict) async {
     let itemName = item["name"] as? String ?? "UNKNOWN"
-    guard let dmgPath = await getInstallerItemPath(repo: repo, pkginfo: item) else {
+    guard let installerItem = await getLocalInstallerItem(repo: repo, pkginfo: item) else {
         printStderr("Skipping.")
         return
     }
-    guard let mountpoint = try? mountdmg(dmgPath) else {
+    // (deferred first so it runs last, after the disk image is unmounted)
+    defer { installerItem.removeIfDownloaded() }
+    guard let mountpoint = try? mountdmg(installerItem.path) else {
         printStderr("Could not mount the disk image for \(itemName). Skipping.")
         return
     }
@@ -127,13 +112,7 @@ func generatePNGFromDMGItem(_ repo: Repo, item: PlistDict) async {
     if let appPath = apps[0]["source_item"] as? String,
        let iconPath = findIconForApp((mountpoint as NSString).appendingPathComponent(appPath))
     {
-        if let iconTemp = tempFile(),
-           convertIconToPNG(iconPath: iconPath, destinationPath: iconTemp)
-        {
-            await copyIconToRepo(repo, iconname: itemName, path: iconTemp)
-        } else {
-            print("\tError converting \(iconPath) to png.")
-        }
+        await convertAndCopyIconToRepo(repo, iconPath: iconPath, iconname: itemName)
     } else {
         print("\tNo application icons found.")
     }
@@ -142,10 +121,12 @@ func generatePNGFromDMGItem(_ repo: Repo, item: PlistDict) async {
 /// Generate PNGS from applications inside a pkg
 func generatePNGsFromPkg(_ repo: Repo, item: PlistDict) async {
     let itemName = item["name"] as? String ?? "UNKNOWN"
-    guard let installerItemPath = await getInstallerItemPath(repo: repo, pkginfo: item) else {
+    guard let installerItem = await getLocalInstallerItem(repo: repo, pkginfo: item) else {
         printStderr("Skipping.")
         return
     }
+    defer { installerItem.removeIfDownloaded() }
+    let installerItemPath = installerItem.path
     var pkgPath = ""
     var savedMountPoint: String?
     if hasValidDiskImageExt(installerItemPath) {
@@ -186,23 +167,10 @@ func generatePNGsFromPkg(_ repo: Repo, item: PlistDict) async {
         }
     }
     if iconPaths.count == 1 {
-        if let iconTemp = tempFile(),
-           convertIconToPNG(iconPath: iconPaths[0], destinationPath: iconTemp)
-        {
-            await copyIconToRepo(repo, iconname: itemName, path: iconTemp)
-        } else {
-            printStderr("\tError converting \(iconPaths[0]) to png.")
-        }
+        await convertAndCopyIconToRepo(repo, iconPath: iconPaths[0], iconname: itemName)
     } else if iconPaths.count > 1 {
         for (index, iconPath) in iconPaths.enumerated() {
-            let iconName = itemName + "_\(index + 1)"
-            if let iconTemp = tempFile(),
-               convertIconToPNG(iconPath: iconPath, destinationPath: iconTemp)
-            {
-                await copyIconToRepo(repo, iconname: iconName, path: iconTemp)
-            } else {
-                printStderr("\tError converting \(iconPath) to png.")
-            }
+            await convertAndCopyIconToRepo(repo, iconPath: iconPath, iconname: itemName + "_\(index + 1)")
         }
     } else {
         print("\tNo application icons found.")
