@@ -139,10 +139,10 @@ func generatePNGsFromPkg(_ repo: Repo, item: PlistDict) async {
             pkgPath = (mountpoint as NSString).appendingPathComponent(packagePath)
         } else {
             // find first item that appears to be a pkg at the root
-            if let itemList = try? FileManager.default.contentsOfDirectory(atPath: mountpoint) {
-                for item in itemList {
-                    if hasValidPackageExt(item) {
-                        pkgPath = (mountpoint as NSString).appendingPathComponent(item)
+            if let rootFileNames = try? FileManager.default.contentsOfDirectory(atPath: mountpoint) {
+                for fileName in rootFileNames {
+                    if hasValidPackageExt(fileName) {
+                        pkgPath = (mountpoint as NSString).appendingPathComponent(fileName)
                         break
                     }
                 }
