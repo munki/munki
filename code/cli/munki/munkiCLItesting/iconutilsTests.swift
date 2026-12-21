@@ -1,0 +1,435 @@
+//
+//  iconutilsTests.swift
+//  munkiCLItesting
+//
+//  Created by Greg Neagle on 12/21/26.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//       https://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+
+import Foundation
+import Testing
+
+// MARK: helpers for building archives, including hostile ones
+
+/// One member of a test archive. Names are stored exactly as given, which normal archiving
+/// tools won't do for names like "sub/../../x"
+private struct ArchiveMember {
+    var name: String
+    var contents = Data()
+    var symlinkTarget: String?
+
+    init(_ name: String, _ text: String = "") {
+        self.name = name
+        contents = Data(text.utf8)
+    }
+
+    init(_ name: String, symlinkTo target: String) {
+        self.name = name
+        symlinkTarget = target
+    }
+}
+
+/// Builds a ustar archive from members (names and link targets up to 100 bytes)
+private func ustar(_ members: [ArchiveMember]) -> Data {
+    var archive = Data()
+    func field(_ text: String, _ length: Int) -> [UInt8] {
+        var bytes = Array(text.utf8.prefix(length))
+        bytes += [UInt8](repeating: 0, count: length - bytes.count)
+        return bytes
+    }
+    func octal(_ value: Int, _ length: Int) -> [UInt8] {
+        let digits = String(value, radix: 8)
+        return Array((String(repeating: "0", count: max(0, length - 1 - digits.count)) + digits).utf8) + [0]
+    }
+    for member in members {
+        var header = [UInt8](repeating: 0, count: 512)
+        func put(_ bytes: [UInt8], at offset: Int) {
+            header.replaceSubrange(offset ..< offset + bytes.count, with: bytes)
+        }
+        let isLink = member.symlinkTarget != nil
+        put(field(member.name, 100), at: 0)
+        put(octal(isLink ? 0o777 : 0o644, 8), at: 100)
+        put(octal(0, 8), at: 108)
+        put(octal(0, 8), at: 116)
+        put(octal(isLink ? 0 : member.contents.count, 12), at: 124)
+        put(octal(0, 12), at: 136)
+        put([UInt8](repeating: 0x20, count: 8), at: 148) // checksum is computed with spaces here
+        put([isLink ? UInt8(ascii: "2") : UInt8(ascii: "0")], at: 156)
+        put(field(member.symlinkTarget ?? "", 100), at: 157)
+        put(Array("ustar".utf8) + [0], at: 257)
+        put(Array("00".utf8), at: 263)
+        let checksum = header.reduce(0) { $0 + Int($1) }
+        put(Array(String(format: "%06o", checksum).utf8) + [0, 0x20], at: 148)
+        archive.append(contentsOf: header)
+        if !isLink {
+            archive.append(member.contents)
+            archive.append(Data(repeating: 0, count: (512 - member.contents.count % 512) % 512))
+        }
+    }
+    archive.append(Data(repeating: 0, count: 1024))
+    return archive
+}
+
+/// A scratch directory with an "export" directory (where extraction happens) in it, and a place
+/// for archives. Anything that lands outside "export" but inside the scratch directory
+/// shows up in `outsideFiles`.
+private final class Scratch {
+    let root: String
+    let exportDir: String
+
+    init() throws {
+        // (resolve symlinks so paths match what the tools report, like /var vs /private/var)
+        let temp = (NSTemporaryDirectory() as NSString).resolvingSymlinksInPath
+        root = (temp as NSString).appendingPathComponent("iconutilsTests-\(UUID().uuidString)")
+        exportDir = root + "/export"
+        try FileManager.default.createDirectory(atPath: exportDir, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    /// Writes members to a gzipped pax/tar archive and returns its path
+    func makeArchive(_ members: [ArchiveMember], name: String = "Payload") throws -> String {
+        let path = (root as NSString).appendingPathComponent(name)
+        try ustar(members).write(to: URL(fileURLWithPath: path + ".tar"))
+        let result = runCLI("/usr/bin/gzip", arguments: ["-f", path + ".tar"])
+        try #require(result.exitcode == 0)
+        return path + ".tar.gz"
+    }
+
+    /// Files and symlinks under the export directory, relative to it
+    var extracted: [String] {
+        let enumerator = FileManager.default.enumerator(atPath: exportDir)
+        var found = [String]()
+        while let item = enumerator?.nextObject() as? String {
+            let full = (exportDir as NSString).appendingPathComponent(item)
+            if !pathIsDirectory(full) || pathIsSymlink(full) {
+                found.append(item)
+            }
+        }
+        return found.sorted()
+    }
+
+    /// Everything in the scratch directory that is not the export directory or an archive
+    var outsideFiles: [String] {
+        let enumerator = FileManager.default.enumerator(atPath: root)
+        var found = [String]()
+        while let item = enumerator?.nextObject() as? String {
+            if item.hasPrefix("export") || item.hasSuffix(".tar.gz") || item.hasSuffix(".aar") || item == "src" || item.hasPrefix("src/") {
+                continue
+            }
+            found.append(item)
+        }
+        return found.sorted()
+    }
+
+    func read(_ relativePath: String) -> String? {
+        let path = (exportDir as NSString).appendingPathComponent(relativePath)
+        return (try? String(contentsOfFile: path, encoding: .utf8))
+    }
+}
+
+// MARK: the rules
+
+struct archiveMemberNameTests {
+    @Test func ordinaryNamesAreSafe() {
+        for name in [
+            "./Applications/Foo.app/Contents/Info.plist",
+            "Foo.app/Contents/Info.plist",
+            "Foo [beta] (1).app/Contents/Info.plist",
+            "a b/c d",
+            "./-dash.app/x",
+            "weird..name/ok",
+            "...",
+            "dir/.../file",
+            "./Foo.app/",
+            ".",
+        ] {
+            #expect(isSafeArchiveMemberName(name), "\(name.debugDescription)")
+        }
+    }
+
+    @Test func namesThatCouldEscapeAreUnsafe() {
+        for name in [
+            "../x",
+            "sub/../../x",
+            "sub/..",
+            "..",
+            "a/../b",
+            "./../x",
+            "/etc/passwd",
+            "/",
+            "",
+        ] {
+            #expect(!isSafeArchiveMemberName(name), "\(name.debugDescription)")
+        }
+    }
+
+    @Test func namesWithControlCharactersAreUnsafe() {
+        for name in ["a\nb", "a\u{0}b", "a\tb", "a\rb", "\u{1B}[31mred", "a\u{7F}b"] {
+            #expect(!isSafeArchiveMemberName(name), "\(name.debugDescription)")
+        }
+    }
+}
+
+struct selectAppBitsMembersTests {
+    @Test func picksInfoPlistsAndIcons() {
+        let names = [
+            "./Foo.app/Contents/Info.plist",
+            "./Foo.app/Contents/Resources/Foo.icns",
+            "./Foo.app/Contents/Resources/sub/Other.icns",
+            "./Foo.app/Contents/MacOS/Foo",
+            "./Foo.app/Contents/Resources/Foo.png",
+            "./Foo.app/Contents/Resources/Foo.icns.bak",
+            "./Foo.app/Contents/Frameworks/Bar.app/Contents/Info.plist",
+            "./Foo.app/Info.plist",
+            "./Other/Contents/Info.plist",
+            "./Foo.app/Contents/Resources/",
+        ]
+        #expect(selectAppBitsMembers(names) == [
+            "./Foo.app/Contents/Info.plist",
+            "./Foo.app/Contents/Resources/Foo.icns",
+            "./Foo.app/Contents/Resources/sub/Other.icns",
+            "./Foo.app/Contents/Frameworks/Bar.app/Contents/Info.plist",
+        ])
+    }
+
+    @Test func picksNothingFromAnEmptyList() {
+        #expect(selectAppBitsMembers([]).isEmpty)
+    }
+}
+
+struct paxPatternTests {
+    @Test func plainNamesAreUnchanged() {
+        #expect(paxPattern(matchingExactly: "./Foo.app/Contents/Info.plist") == "./Foo.app/Contents/Info.plist")
+    }
+
+    @Test func globCharactersAreEscapedWithBracketExpressions() {
+        #expect(paxPattern(matchingExactly: "a[b]*?\\c") == "a[[]b]" + "[*]" + "[?]" + "[\\]c")
+    }
+}
+
+// MARK: extraction from pax archives
+
+struct extractAppBitsFromPkgArchiveTests {
+    private let good: [ArchiveMember] = [
+        ArchiveMember("./Good.app/Contents/Info.plist", "good plist"),
+        ArchiveMember("./Good.app/Contents/Resources/Good.icns", "good icon"),
+    ]
+
+    @Test func extractsApplicationInfoPlistsAndIconsAndNothingElse() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive(good + [
+            ArchiveMember("./Good.app/Contents/MacOS/Good", "binary"),
+            ArchiveMember("./Good.app/Contents/Resources/Good.png", "not an icns"),
+            ArchiveMember("./usr/local/bin/tool", "tool"),
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.extracted == ["Good.app/Contents/Info.plist", "Good.app/Contents/Resources/Good.icns"])
+        #expect(scratch.read("Good.app/Contents/Info.plist") == "good plist")
+        #expect(scratch.read("Good.app/Contents/Resources/Good.icns") == "good icon")
+        #expect(scratch.outsideFiles.isEmpty)
+    }
+
+    @Test func namesWithSpacesBracketsAndGlobCharactersAreExtractedExactly() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive([
+            ArchiveMember("./Foo [beta] (1).app/Contents/Info.plist", "brackets"),
+            ArchiveMember("./a b*?.app/Contents/Info.plist", "glob"),
+            ArchiveMember("./a bXY.app/Contents/Info.plist", "would match the glob if it were a pattern"),
+            ArchiveMember("./-dash.app/Contents/Info.plist", "dash"),
+            ArchiveMember("./back\\slash.app/Contents/Info.plist", "backslash"),
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.read("Foo [beta] (1).app/Contents/Info.plist") == "brackets")
+        #expect(scratch.read("a b*?.app/Contents/Info.plist") == "glob")
+        #expect(scratch.read("a bXY.app/Contents/Info.plist") == "would match the glob if it were a pattern")
+        #expect(scratch.read("-dash.app/Contents/Info.plist") == "dash")
+        #expect(scratch.read("back\\slash.app/Contents/Info.plist") == "backslash")
+    }
+
+    @Test func aNameThatBeginsWithADashIsNotTakenForAnOption() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive([
+            ArchiveMember("-v.app/Contents/Info.plist", "starts with a dash"),
+            ArchiveMember("--help.app/Contents/Info.plist", "starts with two"),
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.read("-v.app/Contents/Info.plist") == "starts with a dash")
+        #expect(scratch.read("--help.app/Contents/Info.plist") == "starts with two")
+    }
+
+    @Test func aNameThatWouldMatchAGlobIsNotExtractedByAnotherNamesPattern() throws {
+        let scratch = try Scratch()
+        // only the first has an icon we want; the pattern for it must not pull in the second
+        let archive = try scratch.makeArchive([
+            ArchiveMember("./a[1].app/Contents/Info.plist", "literal"),
+            ArchiveMember("./a1.app/Contents/Info.plist", "a different app"),
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.extracted.count == 2)
+        #expect(scratch.read("a[1].app/Contents/Info.plist") == "literal")
+        #expect(scratch.read("a1.app/Contents/Info.plist") == "a different app")
+    }
+
+    @Test func manyApplicationsAreExtractedInBatches() throws {
+        let scratch = try Scratch()
+        let members = (0 ..< 450).map { ArchiveMember("./App\($0).app/Contents/Info.plist", "plist \($0)") }
+        let archive = try scratch.makeArchive(members)
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.extracted.count == 450)
+        #expect(scratch.read("App449.app/Contents/Info.plist") == "plist 449")
+    }
+
+    @Test func anArchiveWithNothingWeWantSucceedsAndExtractsNothing() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive([ArchiveMember("./usr/bin/tool", "x")])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.extracted.isEmpty)
+    }
+
+    @Test func theWorkingDirectoryIsNotChanged() throws {
+        let scratch = try Scratch()
+        let before = FileManager.default.currentDirectoryPath
+        let archive = try scratch.makeArchive(good)
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(FileManager.default.currentDirectoryPath == before)
+    }
+
+    // MARK: hostile archives
+
+    // pax stops "../x" but not "sub/../../x", which wrote a file outside the extraction directory
+    @Test func anEntryThatEscapesThroughADotDotInTheMiddleRefusesTheArchive() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive(good + [
+            ArchiveMember("sub/../../escaped.app/Contents/Resources/x.icns", "ESCAPED"),
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == -996)
+        #expect(scratch.outsideFiles.isEmpty, "outside: \(scratch.outsideFiles)")
+        // nothing at all is extracted from an archive like that, not even the good members
+        #expect(scratch.extracted.isEmpty)
+    }
+
+    @Test func anEntryWithALeadingDotDotRefusesTheArchive() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive(good + [ArchiveMember("../escaped.app/Contents/Info.plist", "ESCAPED")])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == -996)
+        #expect(scratch.outsideFiles.isEmpty)
+        #expect(scratch.extracted.isEmpty)
+    }
+
+    @Test func aDotDotAtTheEndRefusesTheArchive() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive(good + [ArchiveMember("Good.app/Contents/Resources/..", "")])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == -996)
+    }
+
+    @Test func aNameWithANewlineRefusesTheArchive() throws {
+        let scratch = try Scratch()
+        // the listing has one name per line, so a newline could fake a second entry
+        let archive = try scratch.makeArchive(good + [
+            ArchiveMember("harmless\n../../evil.app/Contents/Info.plist", "ESCAPED"),
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) != 0)
+        #expect(scratch.outsideFiles.isEmpty)
+        #expect(scratch.extracted.isEmpty)
+    }
+
+    @Test func anAbsoluteNameDoesNotWriteWhereItPoints() throws {
+        let scratch = try Scratch()
+        let target = scratch.root + "/absolute.app/Contents/Info.plist"
+        let archive = try scratch.makeArchive(good + [ArchiveMember(target, "ABSOLUTE")])
+        _ = extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir)
+        #expect(!FileManager.default.fileExists(atPath: target))
+    }
+
+    @Test func aSymlinkCannotBeUsedToWriteOutsideTheExportDirectory() throws {
+        let scratch = try Scratch()
+        let outside = scratch.root + "/outside-dir"
+        try FileManager.default.createDirectory(atPath: outside, withIntermediateDirectories: true)
+        let archive = try scratch.makeArchive(good + [
+            ArchiveMember("./Link.app/Contents/Resources/x.icns", symlinkTo: outside),
+            ArchiveMember("./Link.app/Contents/Resources/x.icns/planted.icns", "PLANTED"),
+        ])
+        _ = extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir)
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: outside))?.isEmpty == true)
+    }
+
+    // MARK: things that aren't usable archives
+
+    @Test func aFileThatIsNotAnArchiveCannotBeListed() throws {
+        let scratch = try Scratch()
+        let path = scratch.root + "/garbage"
+        try Data("this is not an archive".utf8).write(to: URL(fileURLWithPath: path))
+        #expect(extractAppBitsFromPkgArchive(path, exportDir: scratch.exportDir) == -997)
+        #expect(scratch.extracted.isEmpty)
+    }
+
+    @Test func aMissingArchiveIsReported() throws {
+        let scratch = try Scratch()
+        #expect(extractAppBitsFromPkgArchive(scratch.root + "/nope.tar.gz", exportDir: scratch.exportDir) == -999)
+    }
+
+    @Test func aMissingExportDirectoryIsReported() throws {
+        let scratch = try Scratch()
+        let archive = try scratch.makeArchive(good)
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.root + "/nope") == -998)
+    }
+}
+
+// MARK: extraction from Apple Archives
+
+struct extractAppBitsFromAppleArchiveTests {
+    private func makeAppleArchive(_ scratch: Scratch, files: [String: String]) throws -> String {
+        let source = scratch.root + "/src"
+        for (path, text) in files {
+            let full = (source as NSString).appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+            )
+            try text.write(toFile: full, atomically: true, encoding: .utf8)
+        }
+        let archive = scratch.root + "/Payload.aar"
+        let result = runCLI("/usr/bin/aa", arguments: ["archive", "-d", source, "-o", archive])
+        try #require(result.exitcode == 0, "aa archive failed: \(result.error)")
+        return archive
+    }
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/aa")))
+    func extractsOnlyTheApplicationBitsByExactName() throws {
+        let scratch = try Scratch()
+        let archive = try makeAppleArchive(scratch, files: [
+            "Good.app/Contents/Info.plist": "good plist",
+            "Good.app/Contents/Resources/Good.icns": "good icon",
+            "Good.app/Contents/Resources/junk.txt": "junk",
+            "Foo [beta] (1).app/Contents/Info.plist": "brackets",
+            "usr/bin/tool": "tool",
+        ])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.extracted == [
+            "Foo [beta] (1).app/Contents/Info.plist",
+            "Good.app/Contents/Info.plist",
+            "Good.app/Contents/Resources/Good.icns",
+        ])
+        #expect(scratch.read("Foo [beta] (1).app/Contents/Info.plist") == "brackets")
+    }
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/usr/bin/aa")))
+    func anAppleArchiveWithNothingWeWantSucceeds() throws {
+        let scratch = try Scratch()
+        let archive = try makeAppleArchive(scratch, files: ["usr/bin/tool": "tool"])
+        #expect(extractAppBitsFromPkgArchive(archive, exportDir: scratch.exportDir) == 0)
+        #expect(scratch.extracted.isEmpty)
+    }
+}

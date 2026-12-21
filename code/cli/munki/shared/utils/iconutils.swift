@@ -121,8 +121,68 @@ func findIconForApp(_ appPath: String) -> String? {
     return nil
 }
 
-/// Extracts application Info.plist and .icns files into target_dir from a package archive file.
-/// Returns the result code of the pax extract operation.
+// MARK: extracting application bits from package archives
+
+/// Returns true if `name` is a safe name for an archive member to have: it is not empty or
+/// absolute, has no ".." component, and has no control characters (which includes newlines,
+/// which would make a listing that has one name per line ambiguous).
+func isSafeArchiveMemberName(_ name: String) -> Bool {
+    if name.isEmpty || name.hasPrefix("/") {
+        return false
+    }
+    if name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+        return false
+    }
+    return !name.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+}
+
+/// Returns `name` in a form that's safe to print: control characters (such as terminal escape
+/// sequences and newlines) are replaced, and long names are cut short
+private func printableArchiveMemberName(_ name: String) -> String {
+    let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.prefix(100).map {
+        ($0.value < 0x20 || $0.value == 0x7F) ? "?" : $0
+    }))
+    return name.unicodeScalars.count > 100 ? cleaned + "..." : cleaned
+}
+
+/// The archive members we want: the Info.plist and the .icns files of applications.
+/// (The same members `*.app/Contents/Info.plist` and `*.app/Contents/Resources/*.icns` match.)
+private let appBitsMemberRegex = try! NSRegularExpression(
+    pattern: #"^(.*\.app/Contents/Info\.plist|.*\.app/Contents/Resources/.*\.icns)$"#
+)
+
+/// Returns the names from `memberNames` that are application Info.plists and icons
+func selectAppBitsMembers(_ memberNames: [String]) -> [String] {
+    return memberNames.filter {
+        appBitsMemberRegex.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil
+    }
+}
+
+/// Returns `name` as a pax pattern that matches only that exact name.
+/// pax doesn't support backslash escapes, but a glob character inside a bracket
+/// expression is taken literally.
+func paxPattern(matchingExactly name: String) -> String {
+    var pattern = ""
+    for character in name {
+        switch character {
+        case "[": pattern += "[[]"
+        case "*": pattern += "[*]"
+        case "?": pattern += "[?]"
+        case "\\": pattern += "[\\]"
+        default: pattern.append(character)
+        }
+    }
+    return pattern
+}
+
+/// Extracts application Info.plist and .icns files into exportDir from a package archive file
+/// (a pax/cpio archive, or an Apple Archive). The archive is not trusted, so:
+/// - its member names are listed first, and if any is unsafe (see isSafeArchiveMemberName)
+///   the archive is refused entirely, because no real package has such names;
+/// - only the members we want are extracted, each by its exact name, never by pattern.
+/// Returns 0 on success, -999 if there's no archive, -998 if there's no exportDir, -997 if
+/// the archive's contents can't be listed, -996 if it has unsafe names, or the exit code of
+/// the tool that failed to extract.
 func extractAppBitsFromPkgArchive(_ archivePath: String, exportDir: String) -> Int {
     if !pathIsRegularFile(archivePath) {
         return -999
@@ -130,29 +190,54 @@ func extractAppBitsFromPkgArchive(_ archivePath: String, exportDir: String) -> I
     if !pathIsDirectory(exportDir) {
         return -998
     }
-    let filemanager = FileManager.default
-    let originalWorkingDir = filemanager.currentDirectoryPath
-    filemanager.changeCurrentDirectoryPath(exportDir)
-    var result = runCLI(
-        "/bin/pax",
-        arguments: ["-rzf",
-                    archivePath,
-                    "*.app/Contents/Info.plist",
-                    "*.app/Contents/Resources/*.icns"]
-    )
-    if result.exitcode != 0, pathExists("/usr/bin/aa") {
-        // pax failed. Maybe this Payload is an Apple Archive
-        result = runCLI(
-            "/usr/bin/aa",
-            arguments: ["extract",
-                        "-i", archivePath,
-                        "-include-regex", "\\.app/Contents/Info.plist",
-                        "-include-regex", "\\.app/Contents/Resources/.*\\.icns",
-                        "-d", "."]
-        )
+
+    // 1. list what's in the archive, with pax or, if that can't read it, as an Apple Archive
+    enum ArchiveTool { case pax, aa }
+    var tool = ArchiveTool.pax
+    var listing = runCLI("/bin/pax", arguments: ["-zf", archivePath])
+    if listing.exitcode != 0 || !listing.outputComplete, pathExists("/usr/bin/aa") {
+        tool = .aa
+        listing = runCLI("/usr/bin/aa", arguments: ["list", "-i", archivePath])
     }
-    filemanager.changeCurrentDirectoryPath(originalWorkingDir)
-    return result.exitcode
+    // a partial listing could hide an unsafe name
+    if listing.exitcode != 0 || !listing.outputComplete {
+        return -997
+    }
+    let memberNames = listing.output.components(separatedBy: "\n").filter { !$0.isEmpty }
+
+    // 2. refuse the whole archive if any name is unsafe
+    if let unsafeName = memberNames.first(where: { !isSafeArchiveMemberName($0) }) {
+        printStderr("Refusing to extract \(archivePath): it has an unsafe path: \(printableArchiveMemberName(unsafeName))")
+        return -996
+    }
+
+    // 3. extract only the members we want, by exact name, a few at a time
+    let wanted = selectAppBitsMembers(memberNames)
+    for chunkStart in stride(from: 0, to: wanted.count, by: 200) {
+        let chunk = wanted[chunkStart ..< min(chunkStart + 200, wanted.count)]
+        let result: CLIResults
+        switch tool {
+        case .pax:
+            // pax extracts into the directory it is run in. Run it from a shell that changes
+            // to exportDir first, so we don't change this process's working directory.
+            // ("$@" passes the names through without the shell interpreting them.)
+            result = runCLI(
+                "/bin/sh",
+                arguments: ["-c", "cd -- \"$1\" || exit 99; shift; exec /bin/pax \"$@\"", "sh", exportDir,
+                            "-rzf", archivePath, "--"] + chunk.map { paxPattern(matchingExactly: $0) }
+            )
+        case .aa:
+            result = runCLI(
+                "/usr/bin/aa",
+                arguments: ["extract", "-i", archivePath, "-d", exportDir]
+                    + chunk.flatMap { ["-include-path", $0] }
+            )
+        }
+        if result.exitcode != 0 {
+            return result.exitcode
+        }
+    }
+    return 0
 }
 
 /// Extracts application icons from a flat package.
@@ -219,7 +304,7 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
                         }
                     }
                 } else {
-                    printStderr("pax could not read files from \(archivePath)")
+                    printStderr("Could not extract application icons from \(archivePath)")
                     return iconPaths
                 }
             }
