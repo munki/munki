@@ -265,7 +265,7 @@ struct IconImporter: AsyncParsableCommand {
             repo = try repoConnect(url: repoURL, plugin: plugin)
         } catch {
             printStderr("Could not connect to the munki repo: \(error.localizedDescription)")
-            throw ExitCode(-1)
+            throw ExitCode(1)
         }
         do {
             try await generatePNGsFromMunkiItems(repo, force: force, items: item)
