@@ -362,7 +362,7 @@ func findInfoPlistPathsInBundlePkg(_ pkgPath: String) -> [String: [String]] {
             let filemanager = FileManager.default
             let dirEnum = filemanager.enumerator(atPath: pkgContentsDir)
             while let file = dirEnum?.nextObject() as? String {
-                if file.hasSuffix(".pkg"), file.hasSuffix(".mpkg") {
+                if file.hasSuffix(".pkg") || file.hasSuffix(".mpkg") {
                     let fullPath = (pkgContentsDir as NSString).appendingPathComponent(file)
                     pkgs.append(fullPath)
                 }

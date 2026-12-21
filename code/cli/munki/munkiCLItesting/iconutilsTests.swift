@@ -612,3 +612,97 @@ struct findIconForAppTests {
         #expect(findIconForApp(app) == nil)
     }
 }
+
+// MARK: icons in bundle-style packages
+
+struct bundlePkgIconTests {
+    /// Makes a bundle-style component package at `path` (like Foo.pkg) that contains the
+    /// applications named in `apps`, each with an Info.plist and an icon
+    private func makeComponentPkg(_ scratch: Scratch, at path: String, apps: [String]) throws {
+        let contents = path + "/Contents"
+        try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
+
+        // the files that would be installed, as a directory to make a BOM from
+        let stage = scratch.root + "/stage-\(UUID().uuidString)"
+        var members = [ArchiveMember]()
+        for app in apps {
+            let base = "\(app).app/Contents"
+            try FileManager.default.createDirectory(atPath: "\(stage)/\(base)/Resources", withIntermediateDirectories: true)
+            let plist = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIconFile</key><string>AppIcon</string></dict></plist>"
+            try plist.write(toFile: "\(stage)/\(base)/Info.plist", atomically: true, encoding: .utf8)
+            try "icon of \(app)".write(toFile: "\(stage)/\(base)/Resources/AppIcon.icns", atomically: true, encoding: .utf8)
+            members.append(ArchiveMember("./\(base)/Info.plist", plist))
+            members.append(ArchiveMember("./\(base)/Resources/AppIcon.icns", "icon of \(app)"))
+        }
+        let bom = runCLI("/usr/bin/mkbom", arguments: [stage, contents + "/Archive.bom"])
+        try #require(bom.exitcode == 0, "mkbom failed: \(bom.error)")
+        let archive = try scratch.makeArchive(members, name: "payload-\(UUID().uuidString)")
+        try FileManager.default.moveItem(atPath: archive, toPath: contents + "/Archive.pax.gz")
+        try FileManager.default.removeItem(atPath: stage)
+    }
+
+    /// The icon text for each icon found, which says which app it came from
+    private func iconTexts(_ paths: [String]) -> [String] {
+        return paths.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.sorted()
+    }
+
+    @Test func aSimpleBundlePkgYieldsItsIcon() throws {
+        let scratch = try Scratch()
+        let pkg = scratch.root + "/Simple.pkg"
+        try makeComponentPkg(scratch, at: pkg, apps: ["Demo"])
+        #expect(iconTexts(extractAppIconsFromBundlePkg(pkg)) == ["icon of Demo"])
+    }
+
+    // The condition was `hasSuffix(".pkg"), hasSuffix(".mpkg")`, which no name can satisfy
+    @Test func aMetaPkgYieldsTheIconsOfItsComponentPkgs() throws {
+        let scratch = try Scratch()
+        let meta = scratch.root + "/Meta.mpkg"
+        try makeComponentPkg(scratch, at: meta + "/Contents/Packages/First.pkg", apps: ["First"])
+        try makeComponentPkg(scratch, at: meta + "/Contents/Packages/Second.pkg", apps: ["Second"])
+        #expect(iconTexts(extractAppIconsFromBundlePkg(meta)) == ["icon of First", "icon of Second"])
+    }
+
+    @Test func componentPkgsAreFoundInsideAMetaPkg() throws {
+        let scratch = try Scratch()
+        let meta = scratch.root + "/Meta.mpkg"
+        let component = meta + "/Contents/Packages/Only.pkg"
+        try makeComponentPkg(scratch, at: component, apps: ["Only"])
+        let found = findInfoPlistPathsInBundlePkg(meta)
+        #expect(Array(found.keys) == [component])
+        #expect(found[component] == ["./Only.app/Contents/Info.plist"])
+    }
+
+    @Test func aMetaPkgInsideAMetaPkgIsSearchedToo() throws {
+        let scratch = try Scratch()
+        let outer = scratch.root + "/Outer.mpkg"
+        let inner = outer + "/Contents/Packages/Inner.mpkg"
+        try makeComponentPkg(scratch, at: outer + "/Contents/Packages/Top.pkg", apps: ["Top"])
+        try makeComponentPkg(scratch, at: inner + "/Contents/Packages/Deep.pkg", apps: ["Deep"])
+        #expect(iconTexts(extractAppIconsFromBundlePkg(outer)) == ["icon of Deep", "icon of Top"])
+    }
+
+    @Test func aComponentPkgWithSeveralAppsYieldsAllTheirIcons() throws {
+        let scratch = try Scratch()
+        let meta = scratch.root + "/Meta.mpkg"
+        try makeComponentPkg(scratch, at: meta + "/Contents/Packages/Both.pkg", apps: ["Alpha", "Beta"])
+        #expect(iconTexts(extractAppIconsFromBundlePkg(meta)) == ["icon of Alpha", "icon of Beta"])
+    }
+
+    @Test func aMetaPkgWithNoApplicationsYieldsNothing() throws {
+        let scratch = try Scratch()
+        let meta = scratch.root + "/Meta.mpkg"
+        try FileManager.default.createDirectory(atPath: meta + "/Contents/Packages/Empty.pkg/Contents", withIntermediateDirectories: true)
+        try "not a package".write(toFile: meta + "/Contents/Packages/readme.pkg.txt", atomically: true, encoding: .utf8)
+        #expect(findInfoPlistPathsInBundlePkg(meta).isEmpty)
+        #expect(extractAppIconsFromBundlePkg(meta).isEmpty)
+    }
+
+    @Test func directoriesThatMerelyContainPkgInTheirNameAreNotPackages() throws {
+        let scratch = try Scratch()
+        let meta = scratch.root + "/Meta.mpkg"
+        // "Fake.pkg.d" and "mpkgs" don't end in .pkg or .mpkg
+        try makeComponentPkg(scratch, at: meta + "/Contents/Packages/Fake.pkg.d", apps: ["Fake"])
+        try makeComponentPkg(scratch, at: meta + "/Contents/Packages/mpkgs", apps: ["Fake2"])
+        #expect(findInfoPlistPathsInBundlePkg(meta).isEmpty)
+    }
+}
