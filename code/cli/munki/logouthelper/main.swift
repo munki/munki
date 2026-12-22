@@ -33,30 +33,21 @@ func log(_ message: String) {
     munkiLog("\(PROCESS_ID): \(message)")
 }
 
-/// Check installable packages for force_install_after_dates
+/// Check managed_installs for force_install_after_dates
 /// Returns nil or earliest force_install_after_date converted to local time
 func earliestForceInstallDate() -> Date? {
     var earliestDate: Date?
-    let installinfoTypes = [
-        "InstallInfo.plist": "managed_installs",
-        "AppleUpdates.plist": "AppleUpdates",
-    ]
     let installinfopath = managedInstallsDir(subpath: "InstallInfo.plist")
-    guard let installInfo = try? readPlist(fromFile: installinfopath) else {
+    guard let installInfo = try? readPlist(fromFile: installinfopath) as? PlistDict,
+          let installItems = installInfo["managed_installs"] as? [PlistDict]
+    else {
         return nil
     }
-
-    for (plistName, keyToCheck) in installinfoTypes {
-        let plistPath = managedInstallsDir(subpath: plistName)
-        guard let installInfo = try? readPlist(fromFile: installinfopath) as? PlistDict, let installItems = installInfo[keyToCheck] as? [PlistDict] else {
-            continue
-        }
-        for install in installItems {
-            if var forceInstallDate = install["force_install_after_date"] as? Date {
-                forceInstallDate = subtractTZOffsetFromDate(forceInstallDate)
-                if earliestDate == nil || forceInstallDate < earliestDate! {
-                    earliestDate = forceInstallDate
-                }
+    for install in installItems {
+        if var forceInstallDate = install["force_install_after_date"] as? Date {
+            forceInstallDate = subtractTZOffsetFromDate(forceInstallDate)
+            if earliestDate == nil || forceInstallDate < earliestDate! {
+                earliestDate = forceInstallDate
             }
         }
     }
