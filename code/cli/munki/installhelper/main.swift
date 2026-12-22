@@ -20,7 +20,6 @@
 // original Python implementation by Ben Toms @ Jamf (dataJAR)
 
 import Foundation
-import SystemConfiguration
 
 private let LAUNCHD_PREFIX = "com.googlecode.munki."
 private let APPUSAGE_AGENT = LAUNCHD_PREFIX + "app_usage_monitor"
@@ -231,11 +230,6 @@ func reloadUserLaunchAgents(group: String) {
             }
         }
     }
-}
-
-/// Returns console user (the current GUI user)
-private func getConsoleUser() -> String {
-    return SCDynamicStoreCopyConsoleUser(nil, nil, nil) as? String ?? ""
 }
 
 /// Reload Munki loginwindow agents if needed

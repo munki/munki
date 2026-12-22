@@ -78,6 +78,7 @@ let package = Package(
                 "shared/utils/dmgutils.swift",
                 "shared/utils/iconutils.swift",
                 "shared/utils/ODutils.swift",
+                "shared/utils/consoleuser.swift",
                 "shared/utils/osutils.swift",
                 "shared/utils/pkgutils.swift",
                 "shared/utils/scriptutils.swift",

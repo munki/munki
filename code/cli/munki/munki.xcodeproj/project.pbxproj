@@ -233,6 +233,16 @@
 		C05ED27F2FDB59F700AFA64D /* dictutils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED26F2FDB59F700AFA64D /* dictutils.swift */; };
 		C05ED2802FDB59F700AFA64D /* dictutils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED26F2FDB59F700AFA64D /* dictutils.swift */; };
 		C05ED2812FDB59F700AFA64D /* dictutils.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED26F2FDB59F700AFA64D /* dictutils.swift */; };
+		C0A9B0012FE000010000A0D0 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D1 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D2 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D3 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D4 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D5 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D6 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D7 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D8 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
+		C0A9B0012FE000010000A0D9 /* consoleuser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A0C1 /* consoleuser.swift */; };
 		C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */; };
 		C0684DCB2DB3F0780091E774 /* SignalHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C213C2C88CACE0023E9D9 /* SignalHandler.swift */; };
 		C0684DCC2DB3F0A00091E774 /* UNIXProcessInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C21392C88CA1F0023E9D9 /* UNIXProcessInfo.swift */; };
@@ -853,6 +863,7 @@
 		C07074DE2C33B9A000B86310 /* reports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = reports.swift; sourceTree = "<group>"; };
 		C07074E12C3489FA00B86310 /* pkginfolib.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = pkginfolib.swift; sourceTree = "<group>"; };
 		C07074E42C34910F00B86310 /* osutils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = osutils.swift; sourceTree = "<group>"; };
+		C0A9B0012FE000010000A0C1 /* consoleuser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = consoleuser.swift; sourceTree = "<group>"; };
 		C07074E72C34932400B86310 /* pkgutils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = pkgutils.swift; sourceTree = "<group>"; };
 		C07074EA2C34A6AD00B86310 /* versionutils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = versionutils.swift; sourceTree = "<group>"; };
 		C0759C2A2C6848610032928F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -1355,6 +1366,7 @@
 				C0A9B0012FE000010000A0A1 /* launchdutils.swift */,
 				C06C213F2C8E1FF50023E9D9 /* ODutils.swift */,
 				C07074E42C34910F00B86310 /* osutils.swift */,
+				C0A9B0012FE000010000A0C1 /* consoleuser.swift */,
 				C07074E72C34932400B86310 /* pkgutils.swift */,
 				C01364422C2DD1BA008DB215 /* plistutils.swift */,
 				C0D9C2A22C61939E0019A067 /* scriptutils.swift */,
@@ -2067,6 +2079,7 @@
 				C008A05F2D2850E90073ADBA /* stderrout.swift in Sources */,
 				C0209B922C63E3B7007664A0 /* main.swift in Sources */,
 				C05ED2702FDB59F700AFA64D /* dictutils.swift in Sources */,
+				C0A9B0012FE000010000A0D2 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2119,6 +2132,7 @@
 				C030A9A42C3B4FC9007F0B34 /* pkgutils.swift in Sources */,
 				C0684E442DC585560091E774 /* osutils.swift in Sources */,
 				C030A9AC2C3B500E007F0B34 /* versionutils.swift in Sources */,
+				C0A9B0012FE000010000A0D4 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2164,6 +2178,7 @@
 				C0EC076E2F0449A00051894F /* stringutils.swift in Sources */,
 				C01CE24C2CA7ADD400542FA1 /* configure.swift in Sources */,
 				C058EF2A2DCD11F2002775E0 /* tempfileutils.swift in Sources */,
+				C0A9B0012FE000010000A0D7 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2250,6 +2265,7 @@
 				C058EF302DCD18D3002775E0 /* tempfileutils.swift in Sources */,
 				C058EF7E2DCF9FB0002775E0 /* MiddlewareProtocol.swift in Sources */,
 				09F71AB7CE8B63172BD55302 /* networkconditions.swift in Sources */,
+				C0A9B0012FE000010000A0D9 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2270,6 +2286,7 @@
 				C028DB2A2F1EC65D00290CBF /* fileutils.swift in Sources */,
 				C0684E372DC040EB0091E774 /* stderrout.swift in Sources */,
 				C0A9B0012FE000010000A0A2 /* launchdutils.swift in Sources */,
+				C0A9B0012FE000010000A0D1 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2377,6 +2394,7 @@
 				C0A9B0012FE000010000A063 /* localinstalleritem.swift in Sources */,
 				C0A9B0012FE000010000A083 /* repoiconutils.swift in Sources */,
 				C0A9B0012FE000010000A0A3 /* launchdutils.swift in Sources */,
+				C0A9B0012FE000010000A0D6 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2460,6 +2478,7 @@
 				C07074DF2C33B9A000B86310 /* reports.swift in Sources */,
 				C058EF2D2DCD11F2002775E0 /* tempfileutils.swift in Sources */,
 				EE4741BEC8774B923C0025CC /* networkconditions.swift in Sources */,
+				C0A9B0012FE000010000A0D5 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2559,6 +2578,7 @@
 				C0D9C2A72C62C12E0019A067 /* munkistatus.swift in Sources */,
 				C0209B8A2C63DDF1007664A0 /* info.swift in Sources */,
 				8972AAAED592738E565ED67B /* networkconditions.swift in Sources */,
+				C0A9B0012FE000010000A0D8 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2619,6 +2639,7 @@
 				C0848D232C94D76A0008B463 /* repoutils.swift in Sources */,
 				C0A9B0012FE000010000A062 /* localinstalleritem.swift in Sources */,
 				C0A9B0012FE000010000A082 /* repoiconutils.swift in Sources */,
+				C0A9B0012FE000010000A0D0 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2672,6 +2693,7 @@
 				C0D66AD22D2DBB80009EF807 /* reports.swift in Sources */,
 				C0D66ACB2D2CA78C009EF807 /* osutils.swift in Sources */,
 				C0D66AC62D2CA2DA009EF807 /* munkilog.swift in Sources */,
+				C0A9B0012FE000010000A0D3 /* consoleuser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

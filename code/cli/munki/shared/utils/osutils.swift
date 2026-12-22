@@ -19,7 +19,6 @@
 
 import Foundation
 import IOKit
-import SystemConfiguration
 
 /// Returns the macOS version
 func getOSVersion(onlyMajorMinor: Bool = true) -> String {
@@ -35,11 +34,6 @@ func getOSVersion(onlyMajorMinor: Bool = true) -> String {
 /// Returns the major OS version component as an integer; ie 10, 11, 26, 27...
 func osMajorVersion() -> Int {
     return ProcessInfo().operatingSystemVersion.majorVersion
-}
-
-/// Returns console user (the current GUI user)
-func getConsoleUser() -> String {
-    return SCDynamicStoreCopyConsoleUser(nil, nil, nil) as? String ?? ""
 }
 
 /// Gets a list of GUI users by parsing the output of /usr/bin/who

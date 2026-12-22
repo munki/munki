@@ -19,7 +19,6 @@
 
 import Foundation
 import os
-import SystemConfiguration
 
 // A tool that launches the app in arguments in the context of the current user.
 
@@ -30,11 +29,6 @@ private let logger = Logger(subsystem: "com.googlecode.munki.launchapp", categor
 func reportError(_ message: String) {
     logger.error("\(message, privacy: .public)")
     FileHandle.standardError.write(Data((message + "\n").utf8))
-}
-
-/// Return console user (current GUI user)
-func getConsoleUser() -> String {
-    return SCDynamicStoreCopyConsoleUser(nil, nil, nil) as? String ?? ""
 }
 
 func main() {
