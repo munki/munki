@@ -31,6 +31,26 @@ struct MakeCatalogOptions {
     var checkHashes: Bool = false
 }
 
+/// The catalog every pkginfo item is always in
+let ALL_CATALOG_NAME = "all"
+
+/// Returns true if `name` is the name of the "all" catalog, which any case of makes the same
+/// file on a case-insensitive filesystem
+func isAllCatalogName(_ name: String) -> Bool {
+    return name.lowercased() == ALL_CATALOG_NAME
+}
+
+/// Returns true if `name` can be the name of a catalog. A catalog is a file in the catalogs
+/// directory of the repo, so the name must not be empty or only whitespace, contain a "/"
+/// or a control character, or start with "." (which would hide it from the repo's listings,
+/// and which includes "." and "..").
+func isValidCatalogName(_ name: String) -> Bool {
+    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.hasPrefix(".") {
+        return false
+    }
+    return !name.unicodeScalars.contains { $0 == "/" || $0.value < 0x20 || $0.value == 0x7F }
+}
+
 /// Struct that handles building catalogs
 struct CatalogsMaker {
     var repo: Repo
@@ -267,24 +287,50 @@ struct CatalogsMaker {
                     continue
                 }
             }
-            // append the pkginfo to the relevant catalogs
-            catalogs["all"]?.append(pkginfo)
+            // work out which catalogs the pkginfo goes in; names that can't be
+            // the name of a catalog's file are not used
+            var catalogNames = [String]()
             if let catalog_list = pkginfo["catalogs"] as? [String] {
+                var illegalNames = [String]()
+                for name in catalog_list {
+                    if isAllCatalogName(name) {
+                        // every item is in "all" already
+                        continue
+                    }
+                    if !isValidCatalogName(name) {
+                        if !illegalNames.contains(name) {
+                            illegalNames.append(name)
+                            warnings.append(
+                                "WARNING: \(pkginfoIdentifier) has an illegal catalog name: \(name.debugDescription). Ignoring it."
+                            )
+                        }
+                    } else if !catalogNames.contains(name) {
+                        // (listing a catalog twice would add the item twice)
+                        catalogNames.append(name)
+                    }
+                }
+                if !illegalNames.isEmpty, catalogNames.isEmpty, !catalog_list.contains(where: isAllCatalogName) {
+                    warnings.append(
+                        "WARNING: \(pkginfoIdentifier) has no legal catalog names, so it is not in any catalog."
+                    )
+                    continue
+                }
                 if catalog_list.isEmpty {
                     warnings.append("WARNING: \(pkginfoIdentifier) has an empty catalogs array!")
-                } else {
-                    for catalog in catalog_list {
-                        if !catalogs.keys.contains(catalog) {
-                            catalogs[catalog] = [PlistDict]()
-                        }
-                        catalogs[catalog]?.append(pkginfo)
-                        if options.verbose {
-                            print("Adding \(pkginfoIdentifier) to \(catalog)...")
-                        }
-                    }
                 }
             } else {
                 warnings.append("WARNING: \(pkginfoIdentifier) has no catalogs array!")
+            }
+            // append the pkginfo to the relevant catalogs
+            catalogs["all"]?.append(pkginfo)
+            for catalog in catalogNames {
+                if !catalogs.keys.contains(catalog) {
+                    catalogs[catalog] = [PlistDict]()
+                }
+                catalogs[catalog]?.append(pkginfo)
+                if options.verbose {
+                    print("Adding \(pkginfoIdentifier) to \(catalog)...")
+                }
             }
         }
         // look for catalog names that differ only in case

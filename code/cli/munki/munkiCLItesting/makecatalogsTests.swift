@@ -235,3 +235,107 @@ private final class WatchingRepo: Repo {
 
     func pathFor(_ identifier: String) -> String? { wrapped.pathFor(identifier) }
 }
+
+struct catalogNameTests {
+    @Test func ordinaryNamesAreValid() {
+        for name in ["production", "testing", "Dev Team", "prod-2", "caf\u{E9}", "a.b", "all"] {
+            #expect(isValidCatalogName(name), "\(name)")
+        }
+    }
+
+    @Test func namesThatCantBeAFileNameInTheCatalogsDirectoryAreNot() {
+        for name in ["", " ", "\t\n", "a/b", "/", "../x", "..", ".", ".hidden", "a\u{0}b", "a\nb", "a\u{1B}[0m", "x\u{7F}"] {
+            #expect(!isValidCatalogName(name), "\(name.debugDescription)")
+        }
+    }
+
+    @Test func allIsRecognizedInAnyCase() {
+        #expect(isAllCatalogName("all"))
+        #expect(isAllCatalogName("All"))
+        #expect(isAllCatalogName("ALL"))
+        #expect(!isAllCatalogName("allx"))
+        #expect(!isAllCatalogName("small"))
+    }
+
+    @Test func anIllegalCatalogNameIsWarnedAboutAndNotUsed() async throws {
+        // (a unique name, so a file left behind by an earlier run can't be mistaken for one made by this)
+        let escapeName = "escape-" + UUID().uuidString
+        for badName in ["a/b", "../../" + escapeName, "", ".hidden"] {
+            let repo = try ScratchRepo()
+            try repo.addPkginfo("Good", catalogs: ["production"])
+            try repo.addPkginfo("Mixed", catalogs: ["production", badName])
+            var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+            await maker.makecatalogs()
+            #expect(maker.errors.isEmpty, "\(badName.debugDescription)")
+            let warnings = maker.warnings.filter { $0.contains("illegal catalog name") }
+            #expect(warnings.count == 1)
+            #expect(warnings.first?.contains("pkgsinfo/Mixed.plist") == true)
+            // the item is still in its legal catalog and in "all"; no catalog was made for the bad name
+            #expect(repo.catalogFiles() == ["all", "production"])
+            for catalogName in ["all", "production"] {
+                let items = try await readPlist(fromData: repo.get("catalogs/" + catalogName)) as? [PlistDict]
+                #expect(items?.compactMap { $0["name"] as? String }.sorted() == ["Good", "Mixed"])
+            }
+            #expect(!FileManager.default.fileExists(atPath: repo.root + "/" + escapeName))
+            #expect(!FileManager.default.fileExists(atPath: repo.root + "/../" + escapeName))
+            #expect(!FileManager.default.fileExists(atPath: repo.root + "/../../" + escapeName))
+        }
+    }
+
+    @Test func aNameThatIsIllegalTwiceIsWarnedAboutOnce() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production", "a/b", "a/b"])
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(maker.warnings.filter { $0.contains("illegal catalog name") }.count == 1)
+    }
+
+    @Test func aPkginfoWithNoLegalCatalogNamesIsInNoCatalog() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Good", catalogs: ["production"])
+        try repo.addPkginfo("Bad", catalogs: ["a/b", ".x"])
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        #expect(maker.warnings.contains { $0.contains("pkgsinfo/Bad.plist has no legal catalog names") })
+        #expect(repo.catalogFiles() == ["all", "production"])
+        for catalogName in ["all", "production"] {
+            let items = try await readPlist(fromData: repo.get("catalogs/" + catalogName)) as? [PlistDict]
+            #expect(items?.compactMap { $0["name"] as? String } == ["Good"])
+        }
+    }
+
+    @Test func aPkginfoInAllAndAnIllegalNameStaysInAll() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["all", "a/b"])
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(repo.catalogFiles() == ["all"])
+        let items = try await readPlist(fromData: repo.get("catalogs/all")) as? [PlistDict]
+        #expect(items?.count == 1)
+    }
+
+    @Test func aCatalogNamedAllIsIgnored() async throws {
+        for allName in ["all", "All", "ALL"] {
+            let repo = try ScratchRepo()
+            try repo.addPkginfo("Foo", catalogs: [allName, "production"])
+            try repo.addPkginfo("Bar", catalogs: [allName])
+            var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+            await maker.makecatalogs()
+            #expect(maker.errors.isEmpty)
+            #expect(repo.catalogFiles() == ["all", "production"])
+            let allItems = try await readPlist(fromData: repo.get("catalogs/all")) as? [PlistDict]
+            // each item once
+            #expect(allItems?.compactMap { $0["name"] as? String }.sorted() == ["Bar", "Foo"])
+        }
+    }
+
+    @Test func aCatalogListedTwiceHasTheItemOnce() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production", "production"])
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        let items = try await readPlist(fromData: repo.get("catalogs/production")) as? [PlistDict]
+        #expect(items?.count == 1)
+    }
+}
