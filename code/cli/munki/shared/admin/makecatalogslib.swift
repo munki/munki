@@ -40,6 +40,8 @@ struct CatalogsMaker {
     var catalogs: [String: [PlistDict]]
     var errors: [String]
     var warnings: [String]
+    /// How many pkginfo items refer to an installer or uninstaller item that's not in the repo
+    var missingItemCount = 0
 
     init(repo: Repo,
          options: MakeCatalogOptions = MakeCatalogOptions()) async throws
@@ -165,6 +167,7 @@ struct CatalogsMaker {
                 warnings.append(
                     "WARNING: \(identifier) refers to missing installer item: \(installeritemlocation)"
                 )
+                missingItemCount += 1
                 return false
             }
         } else {
@@ -218,6 +221,7 @@ struct CatalogsMaker {
                     warnings.append(
                         "WARNING: \(identifier) refers to missing uninstaller item: \(uninstalleritemlocation)"
                     )
+                    missingItemCount += 1
                     return false
                 }
             }
@@ -350,8 +354,35 @@ struct CatalogsMaker {
     /// User calling this needs to be able to write to the repo/catalogs directory.
     /// Returns a list of any errors it encountered
     mutating func makecatalogs() async {
+        // If we can't see any pkgsinfo items (the directory is missing or unreadable, or the
+        // repo is on a share that isn't mounted) but there are catalogs, building would
+        // replace them with an empty one and delete the rest. Stop, unless told not to.
+        if pkgsinfoList.isEmpty, !options.force {
+            let existingCatalogs = (try? await repo.list("catalogs")) ?? []
+            if !existingCatalogs.isEmpty {
+                errors.append(
+                    "ERROR: Found no pkgsinfo items, but there are existing catalogs. " +
+                        "The pkgsinfo directory may be missing or unreadable. No catalogs were changed. " +
+                        "Use --force if the repo really has no pkgsinfo items."
+                )
+                return
+            }
+        }
+
         // process pkgsinfo items
         await processPkgsinfo()
+
+        // Likewise, if we can't see any pkgs items, then every pkginfo that refers to an
+        // installer item is skipped, and the catalogs are emptied.
+        if pkgsList.isEmpty, missingItemCount > 0, !options.skipPkgCheck, !options.force {
+            errors.append(
+                "ERROR: Found no pkgs items, but \(missingItemCount) pkgsinfo items refer to installer items. " +
+                    "The pkgs directory may be missing, unreadable or on a share that isn't mounted. " +
+                    "No catalogs were changed. Use --skip-pkg-check if the pkgs are not in this repo, " +
+                    "or --force to build the catalogs anyway."
+            )
+            return
+        }
 
         // write the new catalogs
         var allCatalogsWritten = true

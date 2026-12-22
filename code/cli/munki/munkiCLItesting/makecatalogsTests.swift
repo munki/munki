@@ -72,8 +72,12 @@ private final class ScratchRepo: Repo {
         return root + "/" + identifier
     }
 
-    func addPkginfo(_ name: String, catalogs: [String]) throws {
-        let pkginfo: PlistDict = ["name": name, "version": "1.0", "catalogs": catalogs, "installer_type": "nopkg"]
+    func addPkginfo(_ name: String, catalogs: [String], installerItem: String? = nil) throws {
+        var pkginfo: PlistDict = ["name": name, "version": "1.0", "catalogs": catalogs, "installer_type": "nopkg"]
+        if let installerItem {
+            pkginfo["installer_type"] = nil
+            pkginfo["installer_item_location"] = installerItem
+        }
         try plistToData(pkginfo).write(to: URL(fileURLWithPath: root + "/pkgsinfo/" + name + ".plist"))
     }
 
@@ -141,6 +145,69 @@ struct makecatalogsTests {
             let items = try readPlist(fromData: data) as? [PlistDict]
             #expect(items?.count == 1)
         }
+    }
+}
+
+struct makecatalogsEmptyListingTests {
+    @Test func noPkgsinfoWithExistingCatalogsChangesNothing() async throws {
+        let repo = try ScratchRepo()
+        try repo.addCatalogFile("production")
+        try repo.addCatalogFile("all")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(maker.errors.count == 1)
+        #expect(repo.catalogFiles() == ["all", "production"])
+        #expect(try String(contentsOfFile: repo.root + "/catalogs/production", encoding: .utf8) == "old")
+    }
+
+    @Test func noPkgsinfoWithForceBuildsAnEmptyCatalog() async throws {
+        let repo = try ScratchRepo()
+        try repo.addCatalogFile("production")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true, force: true))
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        #expect(repo.catalogFiles() == ["all"])
+    }
+
+    @Test func noPkgsinfoAndNoCatalogsIsFine() async throws {
+        let repo = try ScratchRepo()
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        #expect(repo.catalogFiles() == ["all"])
+    }
+
+    @Test func noPkgsWhenPkgsinfoNeedThemChangesNothing() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production"], installerItem: "Foo.pkg")
+        try repo.addCatalogFile("production")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions())
+        await maker.makecatalogs()
+        #expect(maker.errors.count == 1)
+        #expect(repo.catalogFiles() == ["production"])
+    }
+
+    @Test func noPkgsWithSkipPkgCheckOrForceBuildsCatalogs() async throws {
+        for options in [MakeCatalogOptions(skipPkgCheck: true), MakeCatalogOptions(force: true)] {
+            let repo = try ScratchRepo()
+            try repo.addPkginfo("Foo", catalogs: ["production"], installerItem: "Foo.pkg")
+            var maker = try await CatalogsMaker(repo: repo, options: options)
+            await maker.makecatalogs()
+            #expect(maker.errors.isEmpty)
+            #expect(repo.catalogFiles() == ["all", "production"])
+        }
+    }
+
+    @Test func aMissingPkgWhenOthersExistIsStillJustAWarning() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production"], installerItem: "Foo.pkg")
+        try repo.addPkginfo("Bar", catalogs: ["production"], installerItem: "Bar.pkg")
+        try Data("x".utf8).write(to: URL(fileURLWithPath: repo.root + "/pkgs/Bar.pkg"))
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions())
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        #expect(maker.warnings.contains { $0.contains("missing installer item: Foo.pkg") })
+        #expect(repo.catalogFiles() == ["all", "production"])
     }
 }
 
