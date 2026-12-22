@@ -37,6 +37,11 @@ func reportError(_ message: String) {
 func main() {
     let consoleUser = getConsoleUser().lowercased()
     let thisUser = NSUserName().lowercased()
+    // Only launch the app if we're in the console user's session, so it doesn't appear in the
+    // session of a user who is logged in but switched away (fast user switching).
+    // The second case, nobody logged in and we're root, can't happen when launchd runs us from
+    // Munki's launch agents: they're limited to Aqua (GUI) sessions, which are never root's.
+    // It only applies if launchapp is run by hand, as root, with no one at the console.
     if (consoleUser == thisUser) || (consoleUser.isEmpty && thisUser == "root") {
         var arguments = CommandLine.arguments
         if arguments.count > 1 {
