@@ -22,6 +22,9 @@ import os
 
 // A tool that launches the app in arguments in the context of the current user.
 
+/// How long to wait for open to finish before giving up on it
+private let OPEN_TIMEOUT_SECONDS: TimeInterval = 60
+
 private let logger = Logger(subsystem: "com.googlecode.munki.launchapp", category: "")
 
 /// Reports a problem in the unified log, where there's a record even when launchd runs us
@@ -35,42 +38,38 @@ func main() {
     let consoleUser = getConsoleUser().lowercased()
     let thisUser = NSUserName().lowercased()
     if (consoleUser == thisUser) || (consoleUser.isEmpty && thisUser == "root") {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         var arguments = CommandLine.arguments
         if arguments.count > 1 {
             arguments.removeFirst()
-            task.arguments = arguments
         } else {
             reportError("Must specify an app to launch!")
             exit(1)
         }
-        // keep what open says if it fails, so it can be logged
-        let errorPipe = Pipe()
-        task.standardError = errorPipe
+        // (open normally returns at once, but if it ever hangs, so would we: launchd won't start
+        // another of us while this one is running, so the app would never be launched)
+        let result: TimedProcessResult
         do {
-            try task.run()
+            result = try runWithTimeout("/usr/bin/open", arguments: arguments, timeout: OPEN_TIMEOUT_SECONDS)
         } catch {
             reportError("Error launching app: \(error)")
             exit(1)
         }
-        let openErrors = String(decoding: errorPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        task.waitUntilExit()
         // pass along anything open said, as it would have if we'd left stderr alone
-        if !openErrors.isEmpty {
-            FileHandle.standardError.write(Data(openErrors.utf8))
+        if !result.errorOutput.isEmpty {
+            FileHandle.standardError.write(Data(result.errorOutput.utf8))
         }
+        let command = "open \(arguments.joined(separator: " "))"
         var status: Int32 = 0
-        if task.terminationReason == .uncaughtSignal {
-            reportError("open \(arguments.joined(separator: " ")) was killed by signal \(task.terminationStatus)")
+        if result.timedOut {
+            reportError("\(command) did not finish within \(Int(OPEN_TIMEOUT_SECONDS)) seconds, so it was stopped")
             status = 1
-        } else if task.terminationStatus != 0 {
-            let details = openErrors.trimmingCharacters(in: .whitespacesAndNewlines)
-            reportError(
-                "open \(arguments.joined(separator: " ")) failed with status \(task.terminationStatus)"
-                    + (details.isEmpty ? "" : ": \(details)")
-            )
-            status = task.terminationStatus
+        } else if result.endedBySignal {
+            reportError("\(command) was killed by signal \(result.status)")
+            status = 1
+        } else if result.status != 0 {
+            let details = result.errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            reportError("\(command) failed with status \(result.status)" + (details.isEmpty ? "" : ": \(details)"))
+            status = result.status
         }
         // sleep 10 secs to make launchd happy
         usleep(10_000_000)

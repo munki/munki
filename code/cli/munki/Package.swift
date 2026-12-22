@@ -80,6 +80,7 @@ let package = Package(
                 "shared/utils/ODutils.swift",
                 "shared/utils/consoleuser.swift",
                 "shared/utils/osutils.swift",
+                "shared/utils/runwithtimeout.swift",
                 "shared/utils/pkgutils.swift",
                 "shared/utils/scriptutils.swift",
                 "shared/utils/tempfileutils.swift",
