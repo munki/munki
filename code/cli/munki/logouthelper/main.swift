@@ -175,7 +175,11 @@ func main() -> Int32 {
 
         usleep(60_000_000)
         if minutesUntilLogout < 1 {
-            break
+            // if the date was moved later while we slept, don't log the user out; keep looping,
+            // and the new date gets picked up (and warned about) at the top of the loop
+            if let earliestDate = earliestForceInstallDate(), earliestDate <= logoutTime {
+                break
+            }
         }
     }
 
