@@ -224,12 +224,15 @@ struct CatalogsMaker {
         }
 
         // Check if the installer item actually exists
+        // (installerItemInRepo is its name in the repo, which can differ in case from the pkginfo's)
+        var installerItemInRepo = installeritemlocation
         if !(pkgsList.contains(installeritemlocation)) {
             // didn't find it in the pkgsList; let's look case-insensitive
             if let match = caseInsensitivePkgsListContains(installeritemlocation) {
                 warnings.append(
                     "WARNING: \(identifier) refers to installer item: \(installeritemlocation). The pathname of the item in the repo has different case: \(match). This may cause issues depending on the case-sensitivity of the underlying filesystem."
                 )
+                installerItemInRepo = match
             } else {
                 warnings.append(
                     "WARNING: \(identifier) refers to missing installer item: \(installeritemlocation)"
@@ -237,38 +240,37 @@ struct CatalogsMaker {
                 missingItemCount += 1
                 return false
             }
-        } else {
-            // If the --check-hashes argument is present, double-check the hashes match
-            if options.checkHashes {
-                if let expectedHash = pkginfo["installer_item_hash"] as? String {
-                    if options.verbose {
-                        print("Verifying hash match for \(installeritemlocation)...")
-                    }
-                    do {
-                        // Get the actual installer hash
-                        let actualHash: String
-                        if let filepath = repo.pathFor("pkgs/" + installeritemlocation) {
-                            guard let fileHash = sha256hash(file: filepath) else {
-                                warnings.append("WARNING: error reading \(installeritemlocation) to verify hash for \(identifier)")
-                                return false
-                            }
-                            actualHash = fileHash
-                        } else {
-                            let pkgData = try await repo.get("pkgs/" + installeritemlocation)
-                            actualHash = sha256hash(data: pkgData)
-                        }
-
-                        if actualHash != expectedHash {
-                            warnings.append("WARNING: \(identifier) installer_item_hash (\(expectedHash)) does not match actual file hash (\(actualHash))")
+        }
+        // If the --check-hashes argument is present, double-check the hashes match
+        if options.checkHashes {
+            if let expectedHash = pkginfo["installer_item_hash"] as? String {
+                if options.verbose {
+                    print("Verifying hash match for \(installerItemInRepo)...")
+                }
+                do {
+                    // Get the actual installer hash
+                    let actualHash: String
+                    if let filepath = repo.pathFor("pkgs/" + installerItemInRepo) {
+                        guard let fileHash = sha256hash(file: filepath) else {
+                            warnings.append("WARNING: error reading \(installerItemInRepo) to verify hash for \(identifier)")
                             return false
                         }
-                    } catch let error as MunkiError {
-                        warnings.append("WARNING: error reading \(installeritemlocation) to verify hash for \(identifier): \(error.description)")
-                        return false
-                    } catch {
-                        warnings.append("WARNING: Unexpected error reading \(installeritemlocation) to verify hash for \(identifier): \(error)")
+                        actualHash = fileHash
+                    } else {
+                        let pkgData = try await repo.get("pkgs/" + installerItemInRepo)
+                        actualHash = sha256hash(data: pkgData)
+                    }
+
+                    if actualHash != expectedHash {
+                        warnings.append("WARNING: \(identifier) installer_item_hash (\(expectedHash)) does not match actual file hash (\(actualHash))")
                         return false
                     }
+                } catch let error as MunkiError {
+                    warnings.append("WARNING: error reading \(installerItemInRepo) to verify hash for \(identifier): \(error.description)")
+                    return false
+                } catch {
+                    warnings.append("WARNING: Unexpected error reading \(installerItemInRepo) to verify hash for \(identifier): \(error)")
+                    return false
                 }
             }
         }

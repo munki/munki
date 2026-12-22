@@ -397,6 +397,43 @@ struct makecatalogsListingErrorTests {
     }
 }
 
+struct makecatalogsCaseDifferenceTests {
+    private func repoWithPkg(pkginfoLocation: String, hash: String) throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        try Data("pkg".utf8).write(to: URL(fileURLWithPath: repo.root + "/pkgs/Foo.pkg"))
+        try repo.addPkginfo("Foo", catalogs: ["production"], installerItem: pkginfoLocation, installerHash: hash)
+        return repo
+    }
+
+    @Test func aWrongHashIsFoundEvenWhenTheInstallerNameDiffersInCase() async throws {
+        let repo = try repoWithPkg(pkginfoLocation: "foo.pkg", hash: "0000")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(checkHashes: true))
+        await maker.makecatalogs()
+        #expect(maker.warnings.contains { $0.contains("different case: Foo.pkg") })
+        #expect(maker.warnings.contains { $0.contains("does not match actual file hash") })
+        // the item is left out, as it would be for any hash mismatch
+        let items = try await readPlist(fromData: repo.get("catalogs/all")) as? [PlistDict]
+        #expect(items?.isEmpty == true)
+    }
+
+    @Test func aRightHashPassesWhenTheInstallerNameDiffersInCase() async throws {
+        let repo = try repoWithPkg(pkginfoLocation: "foo.pkg", hash: sha256hash(data: Data("pkg".utf8)))
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(checkHashes: true))
+        await maker.makecatalogs()
+        #expect(maker.warnings.contains { $0.contains("different case: Foo.pkg") })
+        #expect(!maker.warnings.contains { $0.contains("does not match") })
+        let items = try await readPlist(fromData: repo.get("catalogs/all")) as? [PlistDict]
+        #expect(items?.count == 1)
+    }
+
+    @Test func theHashOfAnExactNameStillWorks() async throws {
+        let repo = try repoWithPkg(pkginfoLocation: "Foo.pkg", hash: "0000")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(checkHashes: true))
+        await maker.makecatalogs()
+        #expect(maker.warnings.contains { $0.contains("does not match actual file hash") })
+    }
+}
+
 /// Passes everything on to another repo, and calls `onDelete` just before each delete
 private final class WatchingRepo: Repo {
     let wrapped: ScratchRepo
