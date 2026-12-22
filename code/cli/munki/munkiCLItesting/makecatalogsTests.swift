@@ -24,6 +24,8 @@ private final class ScratchRepo: Repo {
     let root: String
     var failPuts = Set<String>()
     var failListing = Set<String>()
+    /// kinds whose listing fails with an error that isn't a MunkiError
+    var failListingOther = Set<String>()
     var failDeletes = Set<String>()
 
     required init(_: String) throws {
@@ -43,6 +45,9 @@ private final class ScratchRepo: Repo {
     func list(_ kind: String) async throws -> [String] {
         if failListing.contains(kind) {
             throw MunkiError("could not list \(kind)")
+        }
+        if failListingOther.contains(kind) {
+            throw NSError(domain: "ScratchRepo", code: 7, userInfo: [NSLocalizedDescriptionKey: "plugin trouble with \(kind)"])
         }
         return listFilesRecursively(root + "/" + kind)
     }
@@ -344,6 +349,51 @@ struct makecatalogsIconHashTests {
         #expect(maker.errors.isEmpty)
         #expect(maker.warnings.contains { $0.contains("icons/Locked.png") })
         #expect(try readHashes(repo) == [:])
+    }
+}
+
+struct makecatalogsListingErrorTests {
+    private func listingError(_ repo: ScratchRepo) async -> MakeCatalogsError? {
+        do {
+            _ = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions())
+            return nil
+        } catch {
+            return error as? MakeCatalogsError
+        }
+    }
+
+    @Test func aMunkiErrorFromListingIsReportedWithItsCause() async throws {
+        for kind in ["pkgsinfo", "pkgs"] {
+            let repo = try ScratchRepo()
+            repo.failListing = [kind]
+            let error = await listingError(repo)
+            #expect(error?.localizedDescription == "Could not list \(kind): could not list \(kind)")
+        }
+    }
+
+    @Test func anyOtherErrorFromListingIsReportedWithItsCause() async throws {
+        for kind in ["pkgsinfo", "pkgs"] {
+            let repo = try ScratchRepo()
+            repo.failListingOther = [kind]
+            let error = await listingError(repo)
+            #expect(error != nil, "\(kind)")
+            #expect(error?.localizedDescription == "Could not list \(kind): plugin trouble with \(kind)")
+        }
+    }
+
+    @Test func aFailedListingStopsBeforeAnythingIsChanged() async throws {
+        let repo = try ScratchRepo()
+        try repo.addCatalogFile("production")
+        repo.failListing = ["pkgs"]
+        #expect(await listingError(repo) != nil)
+        #expect(repo.catalogFiles() == ["production"])
+    }
+
+    @Test func theErrorsMessageDoesNotMentionPkginfoFilesForThePkgsListing() async throws {
+        let repo = try ScratchRepo()
+        repo.failListing = ["pkgs"]
+        let message = await listingError(repo)?.localizedDescription ?? ""
+        #expect(!message.lowercased().contains("pkginfo"))
     }
 }
 

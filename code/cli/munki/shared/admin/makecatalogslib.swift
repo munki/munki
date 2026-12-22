@@ -19,9 +19,16 @@
 
 import Foundation
 
-enum MakeCatalogsError: Error {
-    case PkginfoAccessError(description: String)
-    case CatalogWriteError(description: String)
+enum MakeCatalogsError: Error, LocalizedError {
+    /// The repo couldn't list the items of `kind` ("pkgsinfo" or "pkgs"); `cause` says why
+    case ListingError(kind: String, cause: String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .ListingError(kind, cause):
+            return "Could not list \(kind): \(cause)"
+        }
+    }
 }
 
 struct MakeCatalogOptions {
@@ -96,10 +103,8 @@ struct CatalogsMaker {
     mutating func getPkgsinfoList() async throws {
         do {
             pkgsinfoList = try await repo.list("pkgsinfo")
-        } catch is MunkiError {
-            throw MakeCatalogsError.PkginfoAccessError(
-                description: "Error getting list of pkgsinfo items"
-            )
+        } catch {
+            throw MakeCatalogsError.ListingError(kind: "pkgsinfo", cause: Self.describe(error))
         }
     }
 
@@ -107,11 +112,17 @@ struct CatalogsMaker {
     mutating func getPkgsList() async throws {
         do {
             pkgsList = try await repo.list("pkgs")
-        } catch is MunkiError {
-            throw MakeCatalogsError.PkginfoAccessError(
-                description: "Error getting list of pkgs items"
-            )
+        } catch {
+            throw MakeCatalogsError.ListingError(kind: "pkgs", cause: Self.describe(error))
         }
+    }
+
+    /// Returns a description of an error from the repo
+    private static func describe(_ error: Error) -> String {
+        if let error = error as? MunkiError {
+            return error.description
+        }
+        return error.localizedDescription
     }
 
     /// The result of hashing the icons in the repo
