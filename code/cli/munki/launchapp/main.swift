@@ -18,9 +18,19 @@
 //  limitations under the License.
 
 import Foundation
+import os
 import SystemConfiguration
 
 // A tool that launches the app in arguments in the context of the current user.
+
+private let logger = Logger(subsystem: "com.googlecode.munki.launchapp", category: "")
+
+/// Reports a problem in the unified log, where there's a record even when launchd runs us
+/// (it throws away what we print), and on stderr for anyone running us by hand.
+func reportError(_ message: String) {
+    logger.error("\(message, privacy: .public)")
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+}
 
 /// Return console user (current GUI user)
 func getConsoleUser() -> String {
@@ -38,19 +48,39 @@ func main() {
             arguments.removeFirst()
             task.arguments = arguments
         } else {
-            print("Must specify an app to launch!")
-            exit(-1)
+            reportError("Must specify an app to launch!")
+            exit(1)
         }
+        // keep what open says if it fails, so it can be logged
+        let errorPipe = Pipe()
+        task.standardError = errorPipe
         do {
             try task.run()
         } catch {
-            print("Error launching app: \(error)")
-            exit(-1)
+            reportError("Error launching app: \(error)")
+            exit(1)
         }
+        let openErrors = String(decoding: errorPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         task.waitUntilExit()
+        // pass along anything open said, as it would have if we'd left stderr alone
+        if !openErrors.isEmpty {
+            FileHandle.standardError.write(Data(openErrors.utf8))
+        }
+        var status: Int32 = 0
+        if task.terminationReason == .uncaughtSignal {
+            reportError("open \(arguments.joined(separator: " ")) was killed by signal \(task.terminationStatus)")
+            status = 1
+        } else if task.terminationStatus != 0 {
+            let details = openErrors.trimmingCharacters(in: .whitespacesAndNewlines)
+            reportError(
+                "open \(arguments.joined(separator: " ")) failed with status \(task.terminationStatus)"
+                    + (details.isEmpty ? "" : ": \(details)")
+            )
+            status = task.terminationStatus
+        }
         // sleep 10 secs to make launchd happy
         usleep(10_000_000)
-        exit(0)
+        exit(status)
     } else {
         // we aren't in the current GUI session
         // sleep 10 secs to make launchd happy
