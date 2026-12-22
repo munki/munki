@@ -33,8 +33,14 @@ private final class FakeRepo: Repo {
 
     required init(_: String) throws {}
 
-    func list(_: String) async throws -> [String] { return [] }
-    func get(_: String) async throws -> Data { return Data() }
+    func list(_: String) async throws -> [String] {
+        return []
+    }
+
+    func get(_: String) async throws -> Data {
+        return Data()
+    }
+
     func put(_: String, content _: Data) async throws {}
     func put(_: String, fromFile _: String) async throws {}
     func delete(_: String) async throws {}
@@ -93,7 +99,7 @@ struct getLocalInstallerItemTests {
         let item = await getLocalInstallerItem(repo: repo, pkginfo: pkginfo)
         defer { item?.removeIfDownloaded() }
         let tempDirectory = try #require(TempDir.shared.path)
-        #expect(pathResolvesInside(try #require(item).path, directory: tempDirectory))
+        #expect(try pathResolvesInside(#require(item).path, directory: tempDirectory))
     }
 
     @Test func aMissingInstallerItemLocationGivesNothing() async throws {
@@ -134,7 +140,7 @@ struct removeIfDownloadedTests {
         #expect(!FileManager.default.fileExists(atPath: item.path))
     }
 
-    // The important one: this would delete someone's installer
+    /// The important one: this would delete someone's installer
     @Test func theRepoOwnFileIsNeverDeleted() async throws {
         let repoFile = try makeRepoFile()
         defer { try? FileManager.default.removeItem(atPath: (repoFile as NSString).deletingLastPathComponent) }
@@ -190,7 +196,7 @@ struct removeIfDownloadedTests {
             try Data(count: 5_000_000).write(to: URL(fileURLWithPath: path))
         }
         let item = try #require(await getLocalInstallerItem(repo: repo, pkginfo: ["installer_item_location": "big.dmg"]))
-        let size = (try FileManager.default.attributesOfItem(atPath: item.path)[.size] as? Int) ?? 0
+        let size = try (FileManager.default.attributesOfItem(atPath: item.path)[.size] as? Int) ?? 0
         #expect(size == 5_000_000)
         item.removeIfDownloaded()
         #expect(!FileManager.default.fileExists(atPath: item.path))

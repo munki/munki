@@ -229,19 +229,18 @@ func extractAppBitsFromPkgArchive(_ archivePath: String, exportDir: String) -> I
     let wanted = selectAppBitsMembers(memberNames)
     for chunkStart in stride(from: 0, to: wanted.count, by: 200) {
         let chunk = wanted[chunkStart ..< min(chunkStart + 200, wanted.count)]
-        let result: CLIResults
-        switch tool {
+        let result: CLIResults = switch tool {
         case .pax:
             // pax extracts into the directory it is run in. Run it from a shell that changes
             // to exportDir first, so we don't change this process's working directory.
             // ("$@" passes the names through without the shell interpreting them.)
-            result = runCLI(
+            runCLI(
                 "/bin/sh",
                 arguments: ["-c", "cd -- \"$1\" || exit 99; shift; exec /bin/pax \"$@\"", "sh", exportDir,
                             "-rzf", archivePath, "--"] + chunk.map { paxPattern(matchingExactly: $0) }
             )
         case .aa:
-            result = runCLI(
+            runCLI(
                 "/usr/bin/aa",
                 arguments: ["extract", "-i", archivePath, "-d", exportDir]
                     + chunk.flatMap { ["-include-path", $0] }
@@ -288,7 +287,7 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
     let bomFilePaths = result.output.components(separatedBy: .newlines)
     defer {
         // pkgutil left the BOMs in a temporary directory for us to clean up
-        for directory in Set(bomFilePaths.compactMap({ pkgutilBomDirectory(for: $0, pkgPath: pkgPath) })) {
+        for directory in Set(bomFilePaths.compactMap { pkgutilBomDirectory(for: $0, pkgPath: pkgPath) }) {
             if pathIsDirectory(directory) {
                 try? FileManager.default.removeItem(atPath: directory)
             }

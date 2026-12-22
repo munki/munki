@@ -108,4 +108,3 @@ func findItemsToCheck(_ repo: Repo, items: [String] = []) async throws -> [Plist
     // output, in the same order, every time)
     return itemDB.keys.sorted().compactMap { itemDB[$0] }
 }
-

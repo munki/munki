@@ -309,7 +309,7 @@ struct extractAppBitsFromPkgArchiveTests {
 
     // MARK: hostile archives
 
-    // pax stops "../x" but not "sub/../../x", which wrote a file outside the extraction directory
+    /// pax stops "../x" but not "sub/../../x", which wrote a file outside the extraction directory
     @Test func anEntryThatEscapesThroughADotDotInTheMiddleRefusesTheArchive() throws {
         let scratch = try Scratch()
         let archive = try scratch.makeArchive(good + [
@@ -535,7 +535,7 @@ struct findIconForAppTests {
         return outside
     }
 
-    // This used to return the path, and ImageIO would then read the image it points at
+    /// This used to return the path, and ImageIO would then read the image it points at
     @Test func aSymlinkToAFileOutsideTheBundleIsIgnored() throws {
         let scratch = try Scratch()
         let outside = try plantOutsideImage(scratch)
@@ -564,7 +564,7 @@ struct findIconForAppTests {
         #expect(findIconForApp(app) == nil)
     }
 
-    // an icon name from the app's own Info.plist can climb out of the bundle without any symlink
+    /// an icon name from the app's own Info.plist can climb out of the bundle without any symlink
     @Test func anIconNameWithDotDotThatLeavesTheBundleIsIgnored() throws {
         let scratch = try Scratch()
         _ = try plantOutsideImage(scratch)
@@ -653,7 +653,7 @@ struct bundlePkgIconTests {
         #expect(iconTexts(extractAppIconsFromBundlePkg(pkg)) == ["icon of Demo"])
     }
 
-    // The condition was `hasSuffix(".pkg"), hasSuffix(".mpkg")`, which no name can satisfy
+    /// The condition was `hasSuffix(".pkg"), hasSuffix(".mpkg")`, which no name can satisfy
     @Test func aMetaPkgYieldsTheIconsOfItsComponentPkgs() throws {
         let scratch = try Scratch()
         let meta = scratch.root + "/Meta.mpkg"
@@ -812,7 +812,9 @@ struct flatPkgTemporaryFilesTests {
         let name = "iconutilsTests-\(UUID().uuidString).pkg"
         let pkg = scratch.root + "/" + name
         try makeComponentPkg(scratch, apps: ["Demo"], at: pkg)
-        defer { for directory in leftovers(for: name) { try? FileManager.default.removeItem(atPath: directory) } }
+        defer { for directory in leftovers(for: name) {
+            try? FileManager.default.removeItem(atPath: directory)
+        } }
 
         #expect(iconTexts(extractAppIconsFromFlatPkg(pkg)) == ["icon of Demo"])
         #expect(leftovers(for: name).isEmpty, "left behind: \(leftovers(for: name))")
@@ -823,7 +825,9 @@ struct flatPkgTemporaryFilesTests {
         let name = "iconutilsTests-\(UUID().uuidString).pkg"
         let pkg = scratch.root + "/" + name
         try makeComponentPkg(scratch, apps: [], at: pkg)
-        defer { for directory in leftovers(for: name) { try? FileManager.default.removeItem(atPath: directory) } }
+        defer { for directory in leftovers(for: name) {
+            try? FileManager.default.removeItem(atPath: directory)
+        } }
 
         #expect(extractAppIconsFromFlatPkg(pkg).isEmpty)
         #expect(leftovers(for: name).isEmpty, "left behind: \(leftovers(for: name))")
@@ -840,7 +844,9 @@ struct flatPkgTemporaryFilesTests {
         let distribution = scratch.root + "/" + name
         let build = runCLI("/usr/bin/productbuild", arguments: ["--package", first, "--package", second, distribution])
         try #require(build.exitcode == 0, "productbuild failed: \(build.error)")
-        defer { for directory in leftovers(for: name) { try? FileManager.default.removeItem(atPath: directory) } }
+        defer { for directory in leftovers(for: name) {
+            try? FileManager.default.removeItem(atPath: directory)
+        } }
 
         #expect(iconTexts(extractAppIconsFromFlatPkg(distribution)) == ["icon of Alpha", "icon of Beta"])
         #expect(leftovers(for: name).isEmpty, "left behind: \(leftovers(for: name))")

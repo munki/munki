@@ -44,11 +44,15 @@ private final class ListingRepo: Repo {
     func put(_: String, content _: Data) async throws {}
     func put(_: String, fromFile _: String) async throws {}
     func delete(_: String) async throws {}
-    func pathFor(_: String) -> String? { return nil }
+    func pathFor(_: String) -> String? {
+        return nil
+    }
 }
 
 private struct NetworkDown: Error, LocalizedError {
-    var errorDescription: String? { "the network is down" }
+    var errorDescription: String? {
+        "the network is down"
+    }
 }
 
 struct existingIconsToKeepTests {
@@ -77,7 +81,7 @@ struct existingIconsToKeepTests {
         #expect(try await existingIconsToKeep(repo: repo, force: false) == ["A.png", "B.png"])
     }
 
-    // This used to be `try? ... ?? []`, which quietly treated a failure as "no icons"
+    /// This used to be `try? ... ?? []`, which quietly treated a failure as "no icons"
     @Test func aFailureToListTheIconsIsAnErrorAndNotAnEmptyList() async throws {
         let repo = try ListingRepo("")
         repo.listing = .failure(NetworkDown())
@@ -100,7 +104,7 @@ struct existingIconsToKeepTests {
         }
     }
 
-    // MARK: --force
+    // MARK: - -force
 
     @Test func forceKeepsNothing() async throws {
         let repo = try ListingRepo("")
@@ -217,7 +221,7 @@ struct clientIconNameTests {
         }
     }
 
-    // These are the ones the old check got wrong: it only added ".png" if there was no extension
+    /// These are the ones the old check got wrong: it only added ".png" if there was no extension
     @Test func namesWithDotsGetPngAddedLikeTheClientDoes() {
         #expect(clientIconName(for: ["name": "Node.js"]) == "Node.js.png")
         #expect(clientIconName(for: ["name": "Office 2021.1"]) == "Office 2021.1.png")
@@ -269,7 +273,7 @@ struct findItemsToCheckTests {
 
     @Test func returnsEachItem() async throws {
         let repo = try repo(with: [["name": "A", "version": "1"], ["name": "B", "version": "2"]])
-        #expect(summary(try await findItemsToCheck(repo)) == ["A 1", "B 2"])
+        #expect(try await summary(findItemsToCheck(repo)) == ["A 1", "B 2"])
     }
 
     @Test func keepsOnlyTheLatestVersionOfEachItem() async throws {
@@ -279,21 +283,21 @@ struct findItemsToCheckTests {
             ["name": "A", "version": "1.2"],
             ["name": "B", "version": "3"],
         ])
-        #expect(summary(try await findItemsToCheck(repo)) == ["A 1.10", "B 3"])
+        #expect(try await summary(findItemsToCheck(repo)) == ["A 1.10", "B 3"])
     }
 
     @Test func theOrderInTheCatalogDoesNotMatterForWhichVersionIsKept() async throws {
         let forward = try repo(with: [["name": "A", "version": "1.0"], ["name": "A", "version": "2.0"]])
         let backward = try repo(with: [["name": "A", "version": "2.0"], ["name": "A", "version": "1.0"]])
-        #expect(summary(try await findItemsToCheck(forward)) == ["A 2.0"])
-        #expect(summary(try await findItemsToCheck(backward)) == ["A 2.0"])
+        #expect(try await summary(findItemsToCheck(forward)) == ["A 2.0"])
+        #expect(try await summary(findItemsToCheck(backward)) == ["A 2.0"])
     }
 
     @Test func canBeLimitedToTheNamedItems() async throws {
         let repo = try repo(with: [
             ["name": "A", "version": "1"], ["name": "B", "version": "1"], ["name": "C", "version": "1"],
         ])
-        #expect(summary(try await findItemsToCheck(repo, items: ["A", "C"])) == ["A 1", "C 1"])
+        #expect(try await summary(findItemsToCheck(repo, items: ["A", "C"])) == ["A 1", "C 1"])
     }
 
     @Test func namesThatAreNotInTheCatalogFindNothingAndAreNotAnError() async throws {
@@ -368,4 +372,3 @@ struct findItemsToCheckTests {
         }
     }
 }
-
