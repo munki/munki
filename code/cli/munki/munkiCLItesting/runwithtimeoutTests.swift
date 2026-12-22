@@ -93,8 +93,8 @@ struct runWithTimeoutTests {
         #expect(!processExists(result.pid))
     }
 
-    // The first thing we do is ask it to stop (SIGTERM), so it can finish what it's doing.
-    // This one does, and says so with its own exit status, which a SIGKILL would not have allowed.
+    /// The first thing we do is ask it to stop (SIGTERM), so it can finish what it's doing.
+    /// This one does, and says so with its own exit status, which a SIGKILL would not have allowed.
     @Test func aProcessIsAskedToStopBeforeItIsKilled() throws {
         let (result, seconds) = try runScript("trap 'exit 42' TERM; while :; do sleep 1; done", timeout: 1)
         #expect(result.timedOut)
@@ -136,8 +136,8 @@ struct runWithTimeoutTests {
         }
     }
 
-    // `open` and many programs start other processes, which can keep the stderr pipe open
-    // after the one we ran has finished. We must not wait for them.
+    /// `open` and many programs start other processes, which can keep the stderr pipe open
+    /// after the one we ran has finished. We must not wait for them.
     @Test func aProcessLeftRunningThatHoldsStderrOpenDoesNotKeepUsWaiting() throws {
         let (result, seconds) = try runScript("(sleep 8) & echo started >&2; exit 0", timeout: 30)
         #expect(result.status == 0)
