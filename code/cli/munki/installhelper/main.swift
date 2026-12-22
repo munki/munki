@@ -255,31 +255,21 @@ func reloadUserLaunchAgents(group: String) {
     for uid in uids {
         log("Processing LaunchAgents for \(userNameFromUID(uid))")
         // first, unload active Munki jobs
-        var activeAgentLabels = getMunkiLaunchdLabels(uid: uid)
-        if group == "appusage" {
-            activeAgentLabels = activeAgentLabels.filter { $0 == APPUSAGE_AGENT }
-        }
-        if group == "launchd" {
-            // unload everything but APPUSAGE_AGENT
-            activeAgentLabels = activeAgentLabels.filter { $0 != APPUSAGE_AGENT }
-        }
+        let activeAgentLabels = launchdLabelsToUnload(
+            group: group,
+            activeLabels: getMunkiLaunchdLabels(uid: uid),
+            appUsageLabel: APPUSAGE_AGENT
+        )
         for label in activeAgentLabels {
             log("Stopping agent \(label)")
             _ = launchctl("bootout", "gui/\(String(uid))/\(label)")
         }
         // second, load jobs from the munki launch agent plists
-        let APPUSAGE_PLIST = "/Library/LaunchAgents/\(APPUSAGE_AGENT).plist"
-        var plists = getMunkiUserLaunchAgentPlists()
-        if group == "appusage",
-           // only load APPUSAGE_PLIST
-           plists.contains(APPUSAGE_PLIST)
-        {
-            plists = [APPUSAGE_PLIST]
-        }
-        if group == "launchd" {
-            // load all agent plists _except_ APPUSAGE_PLIST
-            plists.removeAll { $0 == APPUSAGE_PLIST }
-        }
+        let plists = launchdPlistsToLoad(
+            group: group,
+            availablePlists: getMunkiUserLaunchAgentPlists(),
+            appUsagePlist: "/Library/LaunchAgents/\(APPUSAGE_AGENT).plist"
+        )
         for plist in plists {
             if let label = getLaunchdLabel(plist) {
                 // enable the job
@@ -330,34 +320,24 @@ func reloadMunkiLoginwindowLaunchAgents() {
 func reloadLaunchDaemons(group: String) {
     log("Processing launch daemons")
     // first, unload active Munki jobs
-    var activeDaemonLabels = getMunkiLaunchdLabels()
-    if group == "appusage" {
-        // we should only unload APPUSAGE_DAEMON if it's active
-        activeDaemonLabels = activeDaemonLabels.filter { $0 == APPUSAGE_DAEMON }
-    }
-    if group == "launchd" {
-        // unload all Munki jobs _except_ APPUSAGE_DAEMON and our installhelper jobs
-        activeDaemonLabels.removeAll {
-            $0.hasPrefix(INSTALL_HELPER) || $0 == APPUSAGE_DAEMON
-        }
-    }
+    // (never our own installhelper jobs, or we'd stop ourselves)
+    let activeDaemonLabels = launchdLabelsToUnload(
+        group: group,
+        activeLabels: getMunkiLaunchdLabels(),
+        appUsageLabel: APPUSAGE_DAEMON,
+        protectedPrefix: INSTALL_HELPER
+    )
     for label in activeDaemonLabels {
         log("Stopping launch daemon \(label)")
         _ = launchctl("bootout", "system/\(label)")
     }
     // second, load jobs from the munki launch daemon plists
-    let APPUSAGE_PLIST = "/Library/LaunchDaemons/\(APPUSAGE_DAEMON).plist"
-    var plists = getMunkiLaunchDaemonPlists()
-    if group == "appusage",
-       // only load APPUSAGE_PLIST
-       plists.contains(APPUSAGE_PLIST)
-    {
-        plists = [APPUSAGE_PLIST]
-    }
-    if group == "launchd" {
-        // load all daemon plists _except_ APPUSAGE_PLIST and our installhelper plists
-        plists.removeAll { $0 == APPUSAGE_PLIST || $0.contains(INSTALL_HELPER) }
-    }
+    let plists = launchdPlistsToLoad(
+        group: group,
+        availablePlists: getMunkiLaunchDaemonPlists(),
+        appUsagePlist: "/Library/LaunchDaemons/\(APPUSAGE_DAEMON).plist",
+        protectedFragment: INSTALL_HELPER
+    )
     for plist in plists {
         if let label = getLaunchdLabel(plist) {
             // enable the job
