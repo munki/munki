@@ -23,6 +23,8 @@ import Testing
 private final class ScratchRepo: Repo {
     let root: String
     var failPuts = Set<String>()
+    var failListing = Set<String>()
+    var failDeletes = Set<String>()
 
     required init(_: String) throws {
         root = ""
@@ -39,6 +41,9 @@ private final class ScratchRepo: Repo {
     deinit { try? FileManager.default.removeItem(atPath: root) }
 
     func list(_ kind: String) async throws -> [String] {
+        if failListing.contains(kind) {
+            throw MunkiError("could not list \(kind)")
+        }
         return listFilesRecursively(root + "/" + kind)
     }
 
@@ -65,6 +70,9 @@ private final class ScratchRepo: Repo {
     }
 
     func delete(_ identifier: String) async throws {
+        if failDeletes.contains(identifier) {
+            throw MunkiError("could not delete \(identifier)")
+        }
         try FileManager.default.removeItem(atPath: root + "/" + identifier)
     }
 
@@ -257,6 +265,85 @@ struct makecatalogsHashTests {
         #expect(maker.warnings.contains { $0.contains("error reading Foo.pkg to verify hash") })
         #expect(!maker.warnings.contains { $0.contains("does not match") })
         #expect(!maker.warnings.contains { $0.contains("N/A") })
+    }
+}
+
+struct makecatalogsIconHashTests {
+    private let hashesPath = "/icons/_icon_hashes.plist"
+
+    private func writeHashes(_ repo: ScratchRepo, _ hashes: [String: String]) throws {
+        try plistToData(hashes).write(to: URL(fileURLWithPath: repo.root + hashesPath))
+    }
+
+    private func readHashes(_ repo: ScratchRepo) throws -> [String: String]? {
+        guard let data = FileManager.default.contents(atPath: repo.root + hashesPath) else { return nil }
+        return try readPlist(fromData: data) as? [String: String]
+    }
+
+    private func build(_ repo: ScratchRepo) async throws -> CatalogsMaker {
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        return maker
+    }
+
+    @Test func iconsAreHashedAndTheHashesFileIsNotHashed() async throws {
+        let repo = try ScratchRepo()
+        try Data("one".utf8).write(to: URL(fileURLWithPath: repo.root + "/icons/One.png"))
+        try writeHashes(repo, ["Gone.png": "stale", "One.png": "stale"])
+        let maker = try await build(repo)
+        #expect(maker.errors.isEmpty)
+        #expect(try readHashes(repo) == ["One.png": sha256hash(data: Data("one".utf8))])
+    }
+
+    @Test func outOfDateHashesAreDeletedWhenThereAreNoIcons() async throws {
+        let repo = try ScratchRepo()
+        try writeHashes(repo, ["Gone.png": "stale"])
+        let maker = try await build(repo)
+        #expect(maker.errors.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: repo.root + hashesPath))
+    }
+
+    @Test func nothingIsCreatedWhenThereAreNoIconsAndNoHashes() async throws {
+        let repo = try ScratchRepo()
+        // (an item, so the second build isn't stopped for having no pkgsinfo items but some catalogs)
+        try repo.addPkginfo("Foo", catalogs: ["production"])
+        let maker = try await build(repo)
+        #expect(maker.errors.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: repo.root + hashesPath))
+        // and with no icons directory at all, there still isn't one afterward
+        try FileManager.default.removeItem(atPath: repo.root + "/icons")
+        let maker2 = try await build(repo)
+        #expect(maker2.errors.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: repo.root + "/icons"))
+    }
+
+    @Test func aListingFailureLeavesTheHashesAloneAndIsAnError() async throws {
+        let repo = try ScratchRepo()
+        try writeHashes(repo, ["Keep.png": "abc"])
+        repo.failListing = ["icons"]
+        let maker = try await build(repo)
+        #expect(maker.errors.contains { $0.contains("Could not get the list of icons") })
+        #expect(try readHashes(repo) == ["Keep.png": "abc"])
+    }
+
+    @Test func failingToDeleteOutOfDateHashesIsAnError() async throws {
+        let repo = try ScratchRepo()
+        try writeHashes(repo, ["Gone.png": "stale"])
+        repo.failDeletes = ["icons/_icon_hashes.plist"]
+        let maker = try await build(repo)
+        #expect(maker.errors.contains { $0.contains("Could not delete out-of-date icons/_icon_hashes.plist") })
+    }
+
+    @Test func iconsThatCantBeReadReplaceOutOfDateHashesWithEmptyOnes() async throws {
+        let repo = try ScratchRepo()
+        let iconPath = repo.root + "/icons/Locked.png"
+        try Data("x".utf8).write(to: URL(fileURLWithPath: iconPath))
+        try writeHashes(repo, ["Locked.png": "stale", "Gone.png": "stale"])
+        guard makeUnreadable(iconPath) else { return } // (running as root)
+        let maker = try await build(repo)
+        #expect(maker.errors.isEmpty)
+        #expect(maker.warnings.contains { $0.contains("icons/Locked.png") })
+        #expect(try readHashes(repo) == [:])
     }
 }
 

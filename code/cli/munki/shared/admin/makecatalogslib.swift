@@ -114,17 +114,31 @@ struct CatalogsMaker {
         }
     }
 
-    /// Builds a dictionary containing hashes for all our repo icons
-    mutating func hashIcons() async -> [String: String] {
+    /// The result of hashing the icons in the repo
+    struct IconHashes {
+        /// The hash of each icon we could read
+        var hashes = [String: String]()
+        /// How many icons there are (not counting the plist of hashes)
+        var iconCount = 0
+        /// Whether the plist of hashes is in the repo
+        var hashesPlistExists = false
+    }
+
+    /// Builds a dictionary containing hashes for all our repo icons.
+    /// Returns nil, and adds to the errors, if the list of icons can't be had.
+    mutating func hashIcons() async -> IconHashes? {
         if options.verbose {
             print("Getting list of icons...")
         }
-        var iconHashes = [String: String]()
-        if var iconList = try? await repo.list("icons") {
+        var result = IconHashes()
+        do {
+            var iconList = try await repo.list("icons")
             // remove plist of hashes from the list
             if let index = iconList.firstIndex(of: "_icon_hashes.plist") {
                 iconList.remove(at: index)
+                result.hashesPlistExists = true
             }
+            result.iconCount = iconList.count
             for icon in iconList {
                 if options.verbose {
                     print("Hashing \(icon)...")
@@ -134,13 +148,13 @@ struct CatalogsMaker {
                     // memory efficient
                     if let filepath = repo.pathFor("icons/" + icon) {
                         if let hash = sha256hash(file: filepath) {
-                            iconHashes[icon] = hash
+                            result.hashes[icon] = hash
                         } else {
                             warnings.append("WARNING: Could not read icons/\(icon) to get its hash. Leaving it out of the icon hashes.")
                         }
                     } else {
                         let icondata = try await repo.get("icons/" + icon)
-                        iconHashes[icon] = sha256hash(data: icondata)
+                        result.hashes[icon] = sha256hash(data: icondata)
                     }
                 } catch let error as MunkiError {
                     errors.append("Error reading icons/\(icon): \(error.description)")
@@ -148,8 +162,11 @@ struct CatalogsMaker {
                     errors.append("Unexpected error reading icons/\(icon): \(error)")
                 }
             }
+        } catch {
+            errors.append("Could not get the list of icons, so the icon hashes were not updated: \(error)")
+            return nil
         }
-        return iconHashes
+        return result
     }
 
     /// Returns a case-insensitive match for installer_item from pkgsList, if any
@@ -510,23 +527,39 @@ struct CatalogsMaker {
         }
 
         // make icon hashes
-        let iconHashes = await hashIcons()
-        // create icon_hashes resource
-        if !iconHashes.isEmpty {
-            let iconHashesIdentifier = "icons/_icon_hashes.plist"
-            do {
-                let iconHashesData = try plistToData(iconHashes)
-                try await repo.put(iconHashesIdentifier, content: iconHashesData)
-                if options.verbose {
-                    print("Created \(iconHashesIdentifier)...")
+        guard let icons = await hashIcons() else {
+            // couldn't list the icons; leave any existing icon hashes alone
+            return
+        }
+        let iconHashesIdentifier = "icons/_icon_hashes.plist"
+        if icons.iconCount == 0 {
+            // no icons, so any icon hashes left from when there were are out of date
+            if icons.hashesPlistExists {
+                do {
+                    try await repo.delete(iconHashesIdentifier)
+                    if options.verbose {
+                        print("Deleted \(iconHashesIdentifier), as there are no icons...")
+                    }
+                } catch {
+                    errors.append("Could not delete out-of-date \(iconHashesIdentifier): \(error)")
                 }
-            } catch let PlistError.writeError(description) {
-                errors.append("Could not serialize icon hashes: \(description)")
-            } catch let error as MunkiError {
-                errors.append("Failed to create \(iconHashesIdentifier): \(error.description)")
-            } catch {
-                errors.append("Unexpected error creating \(iconHashesIdentifier): \(error)")
             }
+            return
+        }
+        // create icon_hashes resource
+        // (even if no icon could be hashed: the old hashes are for icons that aren't what's there now)
+        do {
+            let iconHashesData = try plistToData(icons.hashes)
+            try await repo.put(iconHashesIdentifier, content: iconHashesData)
+            if options.verbose {
+                print("Created \(iconHashesIdentifier)...")
+            }
+        } catch let PlistError.writeError(description) {
+            errors.append("Could not serialize icon hashes: \(description)")
+        } catch let error as MunkiError {
+            errors.append("Failed to create \(iconHashesIdentifier): \(error.description)")
+        } catch {
+            errors.append("Unexpected error creating \(iconHashesIdentifier): \(error)")
         }
         return
     }
