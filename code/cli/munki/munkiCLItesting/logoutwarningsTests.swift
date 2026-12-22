@@ -146,7 +146,9 @@ struct mandatoryLogoutWarningTests {
             if let warning = logoutWarningDue(minutesUntilLogout: minutes, sent: sent) {
                 sent.append(warning)
             }
-            if minutes < 1 { break }
+            if minutes < 1 {
+                break
+            }
             clock = clock.addingTimeInterval(65)
         }
         // it woke after the deadline, having missed every warning from 60 minutes on
