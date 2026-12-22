@@ -300,18 +300,45 @@ struct CatalogsMaker {
         }
     }
 
-    /// Clear out old catalogs
+    /// Returns true if both identifiers are the same file in the repo (which is how two names
+    /// that differ only in case are on a case-insensitive filesystem)
+    private func isSameRepoFile(_ identifier1: String, _ identifier2: String) -> Bool {
+        guard let path1 = repo.pathFor(identifier1), let path2 = repo.pathFor(identifier2) else {
+            return false
+        }
+        var stat1 = stat(), stat2 = stat()
+        guard stat(path1, &stat1) == 0, stat(path2, &stat2) == 0 else {
+            return false
+        }
+        return stat1.st_dev == stat2.st_dev && stat1.st_ino == stat2.st_ino
+    }
+
+    /// Clear out old catalogs.
+    /// This is done after the new catalogs are written, so that if writing them fails
+    /// the old ones are still there for clients to use.
     mutating func cleanupCatalogs() async {
         do {
             let catalogList = try await repo.list("catalogs")
             for catalogName in catalogList {
-                if !(catalogs.keys.contains(catalogName)) {
-                    let catalogIdentifier = "catalogs/" + catalogName
-                    do {
-                        try await repo.delete(catalogIdentifier)
-                    } catch {
-                        errors.append("Could not delete catalog \(catalogName): \(error)")
-                    }
+                if catalogs.keys.contains(catalogName) {
+                    continue
+                }
+                let catalogIdentifier = "catalogs/" + catalogName
+                // On a case-insensitive filesystem a catalog that differs only by case from
+                // one we just wrote _is_ that catalog, and deleting it would delete the new one.
+                let sameNameAnyCase = catalogs.keys.filter { $0.lowercased() == catalogName.lowercased() }
+                if sameNameAnyCase.contains(where: { isSameRepoFile("catalogs/" + $0, catalogIdentifier) }) {
+                    continue
+                }
+                if !sameNameAnyCase.isEmpty, repo.pathFor(catalogIdentifier) == nil {
+                    // we can't tell whether it's the same item as the new catalog, so leave it
+                    warnings.append("WARNING: Not deleting \(catalogIdentifier), as it might be the same as a catalog just created whose name differs only by case.")
+                    continue
+                }
+                do {
+                    try await repo.delete(catalogIdentifier)
+                } catch {
+                    errors.append("Could not delete catalog \(catalogName): \(error)")
                 }
             }
         } catch {
@@ -326,10 +353,8 @@ struct CatalogsMaker {
         // process pkgsinfo items
         await processPkgsinfo()
 
-        // clean up old catalogs no longer needed
-        await cleanupCatalogs()
-
         // write the new catalogs
+        var allCatalogsWritten = true
         for key in catalogs.keys {
             // always write the "all" catalog; all others only if they are not empty
             if !(catalogs[key]?.isEmpty ?? true) || key == "all" {
@@ -344,12 +369,20 @@ struct CatalogsMaker {
                     }
                 } catch let PlistError.writeError(description) {
                     errors.append("Could not serialize catalog \(key): \(description)")
+                    allCatalogsWritten = false
                 } catch let error as MunkiError {
                     errors.append("Failed to create catalog \(key): \(error.description)")
+                    allCatalogsWritten = false
                 } catch {
                     errors.append("Unexpected error creating catalog \(key): \(error)")
+                    allCatalogsWritten = false
                 }
             }
+        }
+
+        // clean up old catalogs no longer needed, but only if the new ones are all written
+        if allCatalogsWritten {
+            await cleanupCatalogs()
         }
 
         // make icon hashes

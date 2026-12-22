@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0A9B0012FE000010000A122 /* makecatalogslib.swift in Sources */ = {isa = PBXBuildFile; fileRef = C013643B2C2DC529008DB215 /* makecatalogslib.swift */; };
+		C0A9B0012FE000010000A132 /* makecatalogsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A131 /* makecatalogsTests.swift */; };
 		C0A9B0012FE000010000A102 /* logoutwarnings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A101 /* logoutwarnings.swift */; };
 		C0A9B0012FE000010000A103 /* logoutwarnings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A101 /* logoutwarnings.swift */; };
 		C0A9B0012FE000010000A112 /* logoutwarningsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A111 /* logoutwarningsTests.swift */; };
@@ -783,6 +785,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C0A9B0012FE000010000A131 /* makecatalogsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = makecatalogsTests.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A101 /* logoutwarnings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = logoutwarnings.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A111 /* logoutwarningsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = logoutwarningsTests.swift; sourceTree = "<group>"; };
 		033045629272F3646E39608C /* networkconditions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = networkconditions.swift; sourceTree = "<group>"; };
@@ -1523,6 +1526,7 @@
 				C0A9B0012FE000010000A092 /* repoiconutilsTests.swift */,
 				C0A9B0012FE000010000A0B2 /* launchdutilsTests.swift */,
 				C0A9B0012FE000010000A0F2 /* runwithtimeoutTests.swift */,
+				C0A9B0012FE000010000A131 /* makecatalogsTests.swift */,
 				C0A9B0012FE000010000A111 /* logoutwarningsTests.swift */,
 				C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */,
 				C05198F630096AAB0037F084 /* dmgutilsTests.swift */,
@@ -2381,6 +2385,8 @@
 				C0A9B0012FE000010000A0B3 /* launchdutilsTests.swift in Sources */,
 				C0A9B0012FE000010000A0F3 /* runwithtimeoutTests.swift in Sources */,
 				C0A9B0012FE000010000A112 /* logoutwarningsTests.swift in Sources */,
+				C0A9B0012FE000010000A132 /* makecatalogsTests.swift in Sources */,
+				C0A9B0012FE000010000A122 /* makecatalogslib.swift in Sources */,
 				C0A9B0012FE000010000A103 /* logoutwarnings.swift in Sources */,
 				C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */,
 				C0684E942DC7E3BC0091E774 /* dmgutils.swift in Sources */,

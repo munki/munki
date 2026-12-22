@@ -1,0 +1,170 @@
+//
+//  makecatalogsTests.swift
+//  munkiCLItesting
+//
+//  Created by Greg Neagle on 12/22/26.
+//
+//  Licensed under the Apache License, Version 2.0 (the "License");
+//  you may not use this file except in compliance with the License.
+//  You may obtain a copy of the License at
+//
+//       https://www.apache.org/licenses/LICENSE-2.0
+//
+//  Unless required by applicable law or agreed to in writing, software
+//  distributed under the License is distributed on an "AS IS" BASIS,
+//  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//  See the License for the specific language governing permissions and
+//  limitations under the License.
+
+import Foundation
+import Testing
+
+/// A repo in a temporary directory, which can be told to fail writing particular identifiers
+private final class ScratchRepo: Repo {
+    let root: String
+    var failPuts = Set<String>()
+
+    required init(_: String) throws {
+        root = ""
+    }
+
+    init() throws {
+        root = NSTemporaryDirectory() + "makecatalogs-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        for kind in ["pkgsinfo", "pkgs", "catalogs", "icons"] {
+            try FileManager.default.createDirectory(atPath: root + "/" + kind, withIntermediateDirectories: true)
+        }
+    }
+
+    deinit { try? FileManager.default.removeItem(atPath: root) }
+
+    func list(_ kind: String) async throws -> [String] {
+        return listFilesRecursively(root + "/" + kind)
+    }
+
+    func get(_ identifier: String) async throws -> Data {
+        guard let data = FileManager.default.contents(atPath: root + "/" + identifier) else {
+            throw MunkiError("could not read \(identifier)")
+        }
+        return data
+    }
+
+    func get(_ identifier: String, toFile local_file_path: String) async throws {
+        try await get(identifier).write(to: URL(fileURLWithPath: local_file_path))
+    }
+
+    func put(_ identifier: String, content: Data) async throws {
+        if failPuts.contains(identifier) {
+            throw MunkiError("could not write \(identifier)")
+        }
+        try content.write(to: URL(fileURLWithPath: root + "/" + identifier), options: .atomic)
+    }
+
+    func put(_ identifier: String, fromFile local_file_path: String) async throws {
+        try await put(identifier, content: Data(contentsOf: URL(fileURLWithPath: local_file_path)))
+    }
+
+    func delete(_ identifier: String) async throws {
+        try FileManager.default.removeItem(atPath: root + "/" + identifier)
+    }
+
+    func pathFor(_ identifier: String) -> String? {
+        return root + "/" + identifier
+    }
+
+    func addPkginfo(_ name: String, catalogs: [String]) throws {
+        let pkginfo: PlistDict = ["name": name, "version": "1.0", "catalogs": catalogs, "installer_type": "nopkg"]
+        try plistToData(pkginfo).write(to: URL(fileURLWithPath: root + "/pkgsinfo/" + name + ".plist"))
+    }
+
+    func addCatalogFile(_ name: String) throws {
+        try Data("old".utf8).write(to: URL(fileURLWithPath: root + "/catalogs/" + name))
+    }
+
+    func catalogFiles() -> [String] {
+        return listFilesRecursively(root + "/catalogs").sorted()
+    }
+}
+
+struct makecatalogsTests {
+    @Test func writesCatalogsAndRemovesStaleOnes() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production"])
+        try repo.addCatalogFile("retired")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        #expect(repo.catalogFiles() == ["all", "production"])
+    }
+
+    @Test func staleCatalogsAreDeletedAfterTheNewOnesAreWritten() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production"])
+        try repo.addCatalogFile("retired")
+        // record what the repo looks like at the moment "retired" is deleted
+        final class Recorder: @unchecked Sendable { var filesAtDelete = [String]() }
+        let recorder = Recorder()
+        let watching = WatchingRepo(repo) { recorder.filesAtDelete = repo.catalogFiles() }
+        var maker = try await CatalogsMaker(repo: watching, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(recorder.filesAtDelete.contains("production"))
+        #expect(recorder.filesAtDelete.contains("all"))
+    }
+
+    @Test func failingToWriteACatalogKeepsTheOldCatalogs() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production"])
+        try repo.addCatalogFile("retired")
+        try repo.addCatalogFile("production")
+        repo.failPuts = ["catalogs/production"]
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(!maker.errors.isEmpty)
+        // nothing was deleted, and the old production catalog is as it was
+        #expect(repo.catalogFiles() == ["all", "production", "retired"])
+        #expect(try String(contentsOfFile: repo.root + "/catalogs/production", encoding: .utf8) == "old")
+    }
+
+    @Test func aCatalogThatDiffersOnlyByCaseIsNotDeletedAfterItIsRewritten() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["Production"])
+        try repo.addCatalogFile("production")
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        // however the filesystem treats the two names, there is a Production catalog with the item
+        let files = repo.catalogFiles()
+        let match = files.first { $0.lowercased() == "production" }
+        #expect(match != nil)
+        if let match {
+            let data = try await repo.get("catalogs/" + match)
+            let items = try readPlist(fromData: data) as? [PlistDict]
+            #expect(items?.count == 1)
+        }
+    }
+}
+
+/// Passes everything on to another repo, and calls `onDelete` just before each delete
+private final class WatchingRepo: Repo {
+    let wrapped: ScratchRepo
+    let onDelete: () -> Void
+
+    required init(_: String) throws { fatalError("not used") }
+
+    init(_ wrapped: ScratchRepo, onDelete: @escaping () -> Void) {
+        self.wrapped = wrapped
+        self.onDelete = onDelete
+    }
+
+    func list(_ kind: String) async throws -> [String] { try await wrapped.list(kind) }
+    func get(_ identifier: String) async throws -> Data { try await wrapped.get(identifier) }
+    func get(_ identifier: String, toFile path: String) async throws { try await wrapped.get(identifier, toFile: path) }
+    func put(_ identifier: String, content: Data) async throws { try await wrapped.put(identifier, content: content) }
+    func put(_ identifier: String, fromFile path: String) async throws { try await wrapped.put(identifier, fromFile: path) }
+    func delete(_ identifier: String) async throws {
+        onDelete()
+        try await wrapped.delete(identifier)
+    }
+
+    func pathFor(_ identifier: String) -> String? { wrapped.pathFor(identifier) }
+}
