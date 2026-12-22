@@ -51,6 +51,21 @@ func isValidCatalogName(_ name: String) -> Bool {
     return !name.unicodeScalars.contains { $0 == "/" || $0.value < 0x20 || $0.value == 0x7F }
 }
 
+/// Describes the type of a value read from a plist, for messages: "an array", "a string", ...
+func describePlistValue(_ value: Any?) -> String {
+    switch value {
+    case nil: return "empty"
+    case is [Any]: return "an array"
+    case is [String: Any]: return "a dictionary"
+    case is String: return "a string"
+    case is Data: return "data"
+    case is Date: return "a date"
+    case let number as NSNumber:
+        return CFGetTypeID(number) == CFBooleanGetTypeID() ? "a boolean" : "a number"
+    default: return "an unknown type"
+    }
+}
+
 /// Struct that handles building catalogs
 struct CatalogsMaker {
     var repo: Repo
@@ -264,17 +279,33 @@ struct CatalogsMaker {
         // Walk through the pkginfo files
         for pkginfoName in pkgsinfoList {
             // Try to read the pkginfo file
-            var pkginfo = PlistDict()
             let pkginfoIdentifier = "pkgsinfo/" + pkginfoName
+            let plist: Any?
             do {
                 let data = try await repo.get(pkginfoIdentifier)
-                pkginfo = try readPlist(fromData: data) as? PlistDict ?? PlistDict()
+                plist = try readPlist(fromData: data)
             } catch {
                 errors.append("Unexpected error reading \(pkginfoIdentifier): \(error)")
                 continue
             }
-            if !(pkginfo.keys.contains("name")) {
-                warnings.append("WARNING: \(pkginfoIdentifier) is missing name key")
+            guard var pkginfo = plist as? PlistDict else {
+                errors.append(
+                    "ERROR: \(pkginfoIdentifier) is \(describePlistValue(plist)), not a dictionary. Skipping it."
+                )
+                continue
+            }
+            guard let name = pkginfo["name"] else {
+                errors.append("ERROR: \(pkginfoIdentifier) is missing the name key. Skipping it.")
+                continue
+            }
+            guard let nameString = name as? String else {
+                errors.append(
+                    "ERROR: \(pkginfoIdentifier) has a name that is \(describePlistValue(name)), not a string. Skipping it."
+                )
+                continue
+            }
+            if nameString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                errors.append("ERROR: \(pkginfoIdentifier) has an empty name. Skipping it.")
                 continue
             }
             // don't copy admin notes to catalogs
@@ -326,6 +357,14 @@ struct CatalogsMaker {
                 if catalog_list.isEmpty {
                     warnings.append("WARNING: \(pkginfoIdentifier) has an empty catalogs array!")
                 }
+            } else if let catalogsValue = pkginfo["catalogs"] {
+                // there's a catalogs key, but it's not an array of strings: that's the same as
+                // having no legal catalog names
+                warnings.append(
+                    "WARNING: \(pkginfoIdentifier) has catalogs that are \(describePlistValue(catalogsValue)), " +
+                        "not an array of strings, so it is not in any catalog."
+                )
+                continue
             } else {
                 warnings.append("WARNING: \(pkginfoIdentifier) has no catalogs array!")
             }
@@ -412,7 +451,7 @@ struct CatalogsMaker {
         // repo is on a share that isn't mounted) but there are catalogs, building would
         // replace them with an empty one and delete the rest. Stop, unless told not to.
         if pkgsinfoList.isEmpty, !options.force {
-            let existingCatalogs = (try? await repo.list("catalogs")) ?? []
+            let existingCatalogs = await (try? repo.list("catalogs")) ?? []
             if !existingCatalogs.isEmpty {
                 errors.append(
                     "ERROR: Found no pkgsinfo items, but there are existing catalogs. " +

@@ -265,24 +265,43 @@ private final class WatchingRepo: Repo {
     let wrapped: ScratchRepo
     let onDelete: () -> Void
 
-    required init(_: String) throws { fatalError("not used") }
+    required init(_: String) throws {
+        fatalError("not used")
+    }
 
     init(_ wrapped: ScratchRepo, onDelete: @escaping () -> Void) {
         self.wrapped = wrapped
         self.onDelete = onDelete
     }
 
-    func list(_ kind: String) async throws -> [String] { try await wrapped.list(kind) }
-    func get(_ identifier: String) async throws -> Data { try await wrapped.get(identifier) }
-    func get(_ identifier: String, toFile path: String) async throws { try await wrapped.get(identifier, toFile: path) }
-    func put(_ identifier: String, content: Data) async throws { try await wrapped.put(identifier, content: content) }
-    func put(_ identifier: String, fromFile path: String) async throws { try await wrapped.put(identifier, fromFile: path) }
+    func list(_ kind: String) async throws -> [String] {
+        try await wrapped.list(kind)
+    }
+
+    func get(_ identifier: String) async throws -> Data {
+        try await wrapped.get(identifier)
+    }
+
+    func get(_ identifier: String, toFile path: String) async throws {
+        try await wrapped.get(identifier, toFile: path)
+    }
+
+    func put(_ identifier: String, content: Data) async throws {
+        try await wrapped.put(identifier, content: content)
+    }
+
+    func put(_ identifier: String, fromFile path: String) async throws {
+        try await wrapped.put(identifier, fromFile: path)
+    }
+
     func delete(_ identifier: String) async throws {
         onDelete()
         try await wrapped.delete(identifier)
     }
 
-    func pathFor(_ identifier: String) -> String? { wrapped.pathFor(identifier) }
+    func pathFor(_ identifier: String) -> String? {
+        wrapped.pathFor(identifier)
+    }
 }
 
 struct catalogNameTests {
@@ -386,5 +405,85 @@ struct catalogNameTests {
         await maker.makecatalogs()
         let items = try await readPlist(fromData: repo.get("catalogs/production")) as? [PlistDict]
         #expect(items?.count == 1)
+    }
+}
+
+struct malformedPkginfoTests {
+    private func writeRaw(_ repo: ScratchRepo, _ name: String, _ plist: Any) throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/" + name + ".plist"))
+    }
+
+    private func build(_ repo: ScratchRepo) async throws -> CatalogsMaker {
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        return maker
+    }
+
+    private func namesInCatalog(_ repo: ScratchRepo, _ catalog: String) async throws -> [String] {
+        let items = try await readPlist(fromData: repo.get("catalogs/" + catalog)) as? [PlistDict]
+        return (items ?? []).compactMap { $0["name"] as? String }.sorted()
+    }
+
+    @Test func aPkginfoThatIsNotADictionaryIsAnErrorAndOthersAreStillProcessed() async throws {
+        let cases: [(Any, String)] = [(["a", "b"], "an array"), ("text", "a string"), (42, "a number"), (true, "a boolean")]
+        for (value, description) in cases {
+            let repo = try ScratchRepo()
+            try repo.addPkginfo("Good", catalogs: ["production"])
+            try writeRaw(repo, "Bad", value)
+            let maker = try await build(repo)
+            #expect(maker.errors.count == 1, "\(description)")
+            #expect(maker.errors.first?.contains("pkgsinfo/Bad.plist is \(description), not a dictionary") == true)
+            #expect(!maker.warnings.contains { $0.contains("missing name") })
+            #expect(try await namesInCatalog(repo, "all") == ["Good"])
+            #expect(try await namesInCatalog(repo, "production") == ["Good"])
+        }
+    }
+
+    @Test func aMissingNameIsAnErrorAndOthersAreStillProcessed() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Good", catalogs: ["production"])
+        try writeRaw(repo, "NoName", ["version": "1.0", "catalogs": ["production"]])
+        let maker = try await build(repo)
+        #expect(maker.errors.count == 1)
+        #expect(maker.errors.first?.contains("pkgsinfo/NoName.plist is missing the name key") == true)
+        #expect(try await namesInCatalog(repo, "all") == ["Good"])
+    }
+
+    @Test func aNameThatIsNotAStringOrIsEmptyIsAnErrorAndOthersAreStillProcessed() async throws {
+        let badNames: [(Any, String)] = [(5, "a number"), (["x"], "an array"), ([String: String](), "a dictionary"), ("", "an empty name"), ("  \n", "an empty name")]
+        for (badName, description) in badNames {
+            let repo = try ScratchRepo()
+            try repo.addPkginfo("Good", catalogs: ["production"])
+            try writeRaw(repo, "BadName", ["name": badName, "catalogs": ["production"]])
+            let maker = try await build(repo)
+            #expect(maker.errors.count == 1, "\(description)")
+            #expect(maker.errors.first?.contains("pkgsinfo/BadName.plist has") == true)
+            #expect(maker.errors.first?.contains(description) == true)
+            #expect(try await namesInCatalog(repo, "all") == ["Good"])
+        }
+    }
+
+    @Test func malformedCatalogsAreTreatedAsHavingNoLegalCatalogNames() async throws {
+        let badCatalogs: [(Any, String)] = [("production", "a string"), ([1, 2], "an array"), (["production", 3], "an array"), (7, "a number"), ([String: String](), "a dictionary")]
+        for (value, description) in badCatalogs {
+            let repo = try ScratchRepo()
+            try repo.addPkginfo("Good", catalogs: ["production"])
+            try writeRaw(repo, "BadCatalogs", ["name": "BadCatalogs", "catalogs": value])
+            let maker = try await build(repo)
+            #expect(maker.errors.isEmpty, "\(description)")
+            #expect(maker.warnings.contains { $0.contains("pkgsinfo/BadCatalogs.plist has catalogs that are \(description), not an array of strings, so it is not in any catalog") })
+            #expect(try await namesInCatalog(repo, "all") == ["Good"])
+            #expect(repo.catalogFiles() == ["all", "production"])
+        }
+    }
+
+    @Test func noCatalogsKeyIsStillJustAWarningAndStaysInAll() async throws {
+        let repo = try ScratchRepo()
+        try writeRaw(repo, "NoCatalogs", ["name": "NoCatalogs"])
+        let maker = try await build(repo)
+        #expect(maker.errors.isEmpty)
+        #expect(maker.warnings.contains { $0.contains("has no catalogs array") })
+        #expect(try await namesInCatalog(repo, "all") == ["NoCatalogs"])
     }
 }
