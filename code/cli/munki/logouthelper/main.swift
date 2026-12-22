@@ -23,7 +23,6 @@
 import AppKit
 import Foundation
 
-private let NOTIFICATION_MINS = [240, 180, 120, 90, 60, 45, 30, 15, 10, 5]
 private let MANDATORY_NOTIFICATIONS = [60, 30, 10, 5]
 private let PROCESS_ID = "com.googlecode.munki.logouthelper"
 private let LOGINWINDOW_PATH = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
@@ -109,7 +108,7 @@ func main() -> Int32 {
     var logoutTimeOverride: Date?
     var logoutTime = Date.distantFuture
 
-    // minimum notification of 60 minutes + 3 seconds
+    // minimum notification of 60 minutes + 30 seconds
     let minimumNotificationMinutes = Double(MANDATORY_NOTIFICATIONS.max() ?? 60)
     let minimumNotificationsLogoutTime = Date().addingTimeInterval(60 * minimumNotificationMinutes + 30)
 
@@ -133,7 +132,9 @@ func main() -> Int32 {
         }
 
         if logoutTimeOverride == nil {
-            log("set logout time to \(logoutTime)")
+            if logoutTime != nextLogoutTime {
+                log("set logout time to \(nextLogoutTime)")
+            }
             logoutTime = nextLogoutTime
         } else {
             // allow the new nextLogoutTime from InstallInfo to be used
@@ -164,8 +165,8 @@ func main() -> Int32 {
         // do we need to notify?
         let minutesUntilLogout = Int(logoutTime.timeIntervalSinceNow / 60)
         let infoDict = ["logout_time": logoutTime]
-        if NOTIFICATION_MINS.contains(minutesUntilLogout) {
-            sentNotifications.append(minutesUntilLogout)
+        if let warning = logoutWarningDue(minutesUntilLogout: minutesUntilLogout, sent: sentNotifications) {
+            sentNotifications.append(warning)
             log("Warning user of \(minutesUntilLogout) minutes until forced logout")
             alertUserOfForcedLogout(infoDict)
         } else if minutesUntilLogout < 1 {

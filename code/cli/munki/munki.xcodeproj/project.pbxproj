@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0A9B0012FE000010000A102 /* logoutwarnings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A101 /* logoutwarnings.swift */; };
+		C0A9B0012FE000010000A103 /* logoutwarnings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A101 /* logoutwarnings.swift */; };
+		C0A9B0012FE000010000A112 /* logoutwarningsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A111 /* logoutwarningsTests.swift */; };
 		09F71AB7CE8B63172BD55302 /* networkconditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033045629272F3646E39608C /* networkconditions.swift */; };
 		8972AAAED592738E565ED67B /* networkconditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033045629272F3646E39608C /* networkconditions.swift */; };
 		C0011CAC2C7A64F30004ED70 /* Predicates.m in Sources */ = {isa = PBXBuildFile; fileRef = C0011CAB2C7A64F30004ED70 /* Predicates.m */; };
@@ -780,6 +783,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C0A9B0012FE000010000A101 /* logoutwarnings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = logoutwarnings.swift; sourceTree = "<group>"; };
+		C0A9B0012FE000010000A111 /* logoutwarningsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = logoutwarningsTests.swift; sourceTree = "<group>"; };
 		033045629272F3646E39608C /* networkconditions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = networkconditions.swift; sourceTree = "<group>"; };
 		C0011CAB2C7A64F30004ED70 /* Predicates.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Predicates.m; sourceTree = "<group>"; };
 		C0011CAE2C7A98280004ED70 /* Predicates.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Predicates.h; sourceTree = "<group>"; };
@@ -1373,6 +1378,7 @@
 				C07074E42C34910F00B86310 /* osutils.swift */,
 				C0A9B0012FE000010000A0C1 /* consoleuser.swift */,
 				C0A9B0012FE000010000A0E1 /* runwithtimeout.swift */,
+				C0A9B0012FE000010000A101 /* logoutwarnings.swift */,
 				C07074E72C34932400B86310 /* pkgutils.swift */,
 				C01364422C2DD1BA008DB215 /* plistutils.swift */,
 				C0D9C2A22C61939E0019A067 /* scriptutils.swift */,
@@ -1517,6 +1523,7 @@
 				C0A9B0012FE000010000A092 /* repoiconutilsTests.swift */,
 				C0A9B0012FE000010000A0B2 /* launchdutilsTests.swift */,
 				C0A9B0012FE000010000A0F2 /* runwithtimeoutTests.swift */,
+				C0A9B0012FE000010000A111 /* logoutwarningsTests.swift */,
 				C05ED2822FDB5CBB00AFA64D /* dictutilsTests.swift */,
 				C05198F630096AAB0037F084 /* dmgutilsTests.swift */,
 			);
@@ -2373,6 +2380,8 @@
 				C0A9B0012FE000010000A093 /* repoiconutilsTests.swift in Sources */,
 				C0A9B0012FE000010000A0B3 /* launchdutilsTests.swift in Sources */,
 				C0A9B0012FE000010000A0F3 /* runwithtimeoutTests.swift in Sources */,
+				C0A9B0012FE000010000A112 /* logoutwarningsTests.swift in Sources */,
+				C0A9B0012FE000010000A103 /* logoutwarnings.swift in Sources */,
 				C05ED2832FDB5CBB00AFA64D /* dictutilsTests.swift in Sources */,
 				C0684E942DC7E3BC0091E774 /* dmgutils.swift in Sources */,
 				C0684E992DC7E5440091E774 /* unusedsoftware.swift in Sources */,
@@ -2686,6 +2695,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A102 /* logoutwarnings.swift in Sources */,
 				C0D66ADA2D2DD174009EF807 /* info.swift in Sources */,
 				C0D66AC82D2CA459009EF807 /* plistutils.swift in Sources */,
 				C0D66ACF2D2DBB38009EF807 /* display.swift in Sources */,
