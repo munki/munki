@@ -36,17 +36,13 @@ private func log(_ message: String) {
     munkiLog(message, logFile: LOGFILENAME)
 }
 
-/// Wrapper for our calls to launchctl so we can get more output when testing
+/// Wrapper for our calls to launchctl so we can get more output if there's an error
 private func launchctl(_ args: String...) -> CLIResults {
-    #if DEBUG
-        log("    Calling /bin/launchctl \(args.joined(separator: " "))")
-    #endif
     let result = runCLI("/bin/launchctl", arguments: args)
-    #if DEBUG
-        if result.exitcode != 0 {
-            log("    ERROR: exitcode \(result.exitcode): \(result.error)")
-        }
-    #endif
+    if result.exitcode != 0 {
+        log("    Called /bin/launchctl \(args.joined(separator: " "))")
+        log("    ERROR: launchctl exitcode \(result.exitcode): \(result.error)")
+    }
     return result
 }
 
