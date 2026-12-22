@@ -398,3 +398,77 @@ struct pathResolvesInsideTests {
         #expect(pathResolvesInside(scratch.exportDir + "/toInside", directory: scratch.exportDir))
     }
 }
+
+struct listFilesRecursivelyTests {
+    /// Makes a directory to build a tree in and removes it afterward
+    private func withScratchDir(_ body: (String) throws -> Void) throws {
+        let dir = NSTemporaryDirectory() + "listfiles-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try body(dir)
+    }
+
+    private func touch(_ path: String) throws {
+        try FileManager.default.createDirectory(
+            atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+        )
+        try Data("x".utf8).write(to: URL(fileURLWithPath: path))
+    }
+
+    @Test func listsFilesInSubdirectoriesAndSkipsDotFiles() throws {
+        try withScratchDir { dir in
+            try touch(dir + "/a.txt")
+            try touch(dir + "/sub/b.txt")
+            try touch(dir + "/sub/deeper/c.txt")
+            try touch(dir + "/.hidden")
+            try touch(dir + "/.hiddendir/d.txt")
+            #expect(listFilesRecursively(dir).sorted() == ["a.txt", "sub/b.txt", "sub/deeper/c.txt"])
+            #expect(listFilesRecursively(dir, skipDotFiles: false).sorted()
+                == [".hidden", ".hiddendir/d.txt", "a.txt", "sub/b.txt", "sub/deeper/c.txt"])
+        }
+    }
+
+    @Test func aMissingDirectoryHasNoFiles() {
+        #expect(listFilesRecursively(NSTemporaryDirectory() + "no-such-dir-" + UUID().uuidString) == [])
+    }
+
+    @Test func aDanglingSymlinkIsListedAsAFile() throws {
+        try withScratchDir { dir in
+            try touch(dir + "/real.txt")
+            try FileManager.default.createSymbolicLink(atPath: dir + "/dangling", withDestinationPath: dir + "/nowhere")
+            #expect(listFilesRecursively(dir).sorted() == ["dangling", "real.txt"])
+        }
+    }
+
+    @Test func everyDanglingSymlinkIsListedEvenWhenThereAreManyOfThem() throws {
+        // (the answer used to depend on leftover memory, so one link might happen to work)
+        try withScratchDir { dir in
+            var names = [String]()
+            for index in 0 ..< 500 {
+                let name = "dangling-\(index)"
+                names.append(name)
+                try FileManager.default.createSymbolicLink(atPath: dir + "/" + name, withDestinationPath: dir + "/nowhere")
+            }
+            for _ in 0 ..< 5 {
+                #expect(listFilesRecursively(dir).sorted() == names.sorted())
+            }
+        }
+    }
+
+    @Test func aSymlinkToAFileIsListed() throws {
+        try withScratchDir { dir in
+            try touch(dir + "/real.txt")
+            try FileManager.default.createSymbolicLink(atPath: dir + "/link.txt", withDestinationPath: dir + "/real.txt")
+            #expect(listFilesRecursively(dir).sorted() == ["link.txt", "real.txt"])
+        }
+    }
+
+    @Test func aSymlinkToADirectoryIsFollowedUnlessTold() throws {
+        try withScratchDir { dir in
+            try touch(dir + "/target/inside.txt")
+            try FileManager.default.createSymbolicLink(atPath: dir + "/link", withDestinationPath: dir + "/target")
+            #expect(listFilesRecursively(dir).sorted() == ["link/inside.txt", "target/inside.txt"])
+            #expect(listFilesRecursively(dir, followLinks: false).sorted() == ["target/inside.txt"])
+        }
+    }
+}

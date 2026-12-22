@@ -344,10 +344,10 @@ func listFilesRecursively(_ top: String, followLinks: Bool = true, skipDotFiles:
         if entryType == DT_UNKNOWN || entryType == DT_LNK {
             // need to find the type of the unknown item or the symlink's target
             let itemPath = (top as NSString).appendingPathComponent(entryName)
-            let sb = UnsafeMutablePointer<stat>.allocate(capacity: 1)
-            stat(itemPath, sb)
-            let isDir = sb.pointee.st_mode & S_IFDIR == S_IFDIR
-            sb.deallocate()
+            // (if stat fails, as it does for a dangling symlink, it's not a directory; it's listed
+            // as a file, so that whatever uses it finds out that it can't be read)
+            var sb = stat()
+            let isDir = stat(itemPath, &sb) == 0 && (sb.st_mode & S_IFMT) == S_IFDIR
             if isDir {
                 if entryType == DT_LNK, !followLinks {
                     // don't follow symlinks to directories
