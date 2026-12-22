@@ -78,7 +78,12 @@ func enoughDiskSpaceFor(
     if diskSpaceNeeded > diskSpace, !precaching {
         // try to clear space by deleting some precached items
         display.debug2("\tAttempting to free up space by clearing precached items...")
-        uncache(diskSpaceNeeded - diskSpace)
+        var keepNames = installList.compactMap { $0["installer_item"] as? String }
+        if let installerItemLocation = item["installer_item_location"] as? String {
+            // (the item we're checking space for; when it's precached we want what we have)
+            keepNames.append(baseName(installerItemLocation))
+        }
+        uncache(diskSpaceNeeded - diskSpace, keeping: keepNames)
         // now re-calc
         diskSpace = availableDiskSpace() - additionalItemSpace
         display.debug2("\tAvailable disk space after clearing precached items: \(diskSpace)KB")
@@ -400,11 +405,33 @@ func precache() {
     display.info("###   Ending precaching session   ###")
 }
 
-/// Discard precached items to free up space for managed installs
-func uncache(_ spaceNeededInKB: Int) {
+/// Discard precached items to free up space for managed installs.
+/// `keeping` is the names of installer items that must not be discarded, such as those in the
+/// list of items we are about to install, which are needed even if they were precached.
+/// (Anything in the managed_installs of the InstallInfo.plist on disk is kept as well.)
+func uncache(_ spaceNeededInKB: Int, keeping keepNames: [String] = []) {
     guard let installInfo = getInstallInfo() else {
         return
     }
+    let plannedInstalls = (installInfo["managed_installs"] as? [PlistDict] ?? []).compactMap {
+        $0["installer_item"] as? String
+    }
+    discardPrecachedItems(
+        spaceNeededInKB,
+        installInfo: installInfo,
+        cacheDir: managedInstallsDir(subpath: "Cache"),
+        keeping: keepNames + plannedInstalls
+    )
+}
+
+/// Deletes precached installers from `cacheDir`, smallest first, until `spaceNeededInKB` is freed.
+/// Nothing is deleted if that much can't be freed, or if the item is in `keepNames`.
+func discardPrecachedItems(
+    _ spaceNeededInKB: Int,
+    installInfo: PlistDict,
+    cacheDir: String,
+    keeping keepNames: [String] = []
+) {
     // make a list of names of precachable items
     let precachableItems = itemsToPrecache(installInfo).filter {
         $0["installer_item_location"] != nil
@@ -412,12 +439,14 @@ func uncache(_ spaceNeededInKB: Int) {
         $0["installer_item_location"] as? String ?? ""
     }.map {
         ($0 as NSString).lastPathComponent
+    }.filter {
+        // not the ones we plan to install
+        !keepNames.contains($0)
     }
     if precachableItems.isEmpty {
         return
     }
 
-    let cacheDir = managedInstallsDir(subpath: "Cache")
     let itemsInCache = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir)) ?? [String]()
     // now filter our list to items actually downloaded
     let precachedItems = precachableItems.filter {

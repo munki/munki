@@ -72,3 +72,69 @@ struct itemsToPrecacheTests {
         #expect(itemsToPrecache(["optional_installs": [PlistDict]()]).isEmpty)
     }
 }
+
+struct discardPrecachedItemsTests {
+    /// Makes a cache directory holding files of the given sizes in KB, and removes it afterward
+    private func withCache(_ sizes: [String: Int], _ body: (String) throws -> Void) throws {
+        let dir = NSTemporaryDirectory() + "cache-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for (name, kb) in sizes {
+            try Data(count: kb * 1024).write(to: URL(fileURLWithPath: dir + "/" + name))
+        }
+        try body(dir)
+    }
+
+    private func precacheItem(_ name: String, installed: Bool = false) -> PlistDict {
+        return ["name": name, "precache": true, "installed": installed, "needs_update": false,
+                "installer_item_location": "apps/\(name).dmg"]
+    }
+
+    private func files(_ dir: String) -> [String] {
+        return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
+    }
+
+    @Test func theSmallestItemsAreDiscardedFirst() throws {
+        try withCache(["A.dmg": 100, "B.dmg": 50, "C.dmg": 30]) { dir in
+            let info: PlistDict = ["optional_installs": [precacheItem("A"), precacheItem("B"), precacheItem("C")]]
+            discardPrecachedItems(60, installInfo: info, cacheDir: dir)
+            // C (30) is not enough, so B (50) goes too; A stays
+            #expect(files(dir) == ["A.dmg"])
+        }
+    }
+
+    @Test func anItemWeKeepIsNeverDiscarded() throws {
+        try withCache(["A.dmg": 100, "B.dmg": 50]) { dir in
+            let info: PlistDict = ["optional_installs": [precacheItem("A"), precacheItem("B")]]
+            // B is the smallest, so it would go first, but we are going to install it
+            discardPrecachedItems(40, installInfo: info, cacheDir: dir, keeping: ["B.dmg"])
+            #expect(files(dir) == ["B.dmg"])
+        }
+    }
+
+    @Test func nothingIsDiscardedIfWhatCanBeFreedIsNotEnough() throws {
+        try withCache(["A.dmg": 100, "B.dmg": 50]) { dir in
+            let info: PlistDict = ["optional_installs": [precacheItem("A"), precacheItem("B")]]
+            // without A (which we keep), only 50KB could be freed
+            discardPrecachedItems(120, installInfo: info, cacheDir: dir, keeping: ["A.dmg"])
+            #expect(files(dir) == ["A.dmg", "B.dmg"])
+        }
+    }
+
+    @Test func keepingEverythingDiscardsNothing() throws {
+        try withCache(["A.dmg": 100, "B.dmg": 50]) { dir in
+            let info: PlistDict = ["optional_installs": [precacheItem("A"), precacheItem("B")]]
+            discardPrecachedItems(10, installInfo: info, cacheDir: dir, keeping: ["A.dmg", "B.dmg"])
+            #expect(files(dir) == ["A.dmg", "B.dmg"])
+        }
+    }
+
+    @Test func onlyPrecachedNotYetInstalledItemsAreDiscarded() throws {
+        try withCache(["A.dmg": 100, "Installed.dmg": 10, "Other.dmg": 10]) { dir in
+            let info: PlistDict = ["optional_installs": [precacheItem("A"), precacheItem("Installed", installed: true)]]
+            discardPrecachedItems(50, installInfo: info, cacheDir: dir)
+            // Installed is up to date, so it's not a precached item, and Other isn't listed at all
+            #expect(files(dir) == ["Installed.dmg", "Other.dmg"])
+        }
+    }
+}
