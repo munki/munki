@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0A9B0012FE000010000A142 /* UNIXProcessInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C21392C88CA1F0023E9D9 /* UNIXProcessInfo.swift */; };
+		C0A9B0012FE000010000A141 /* SignalHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06C213C2C88CACE0023E9D9 /* SignalHandler.swift */; };
 		C0A9B0012FE000010000A122 /* makecatalogslib.swift in Sources */ = {isa = PBXBuildFile; fileRef = C013643B2C2DC529008DB215 /* makecatalogslib.swift */; };
 		C0A9B0012FE000010000A132 /* makecatalogsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A131 /* makecatalogsTests.swift */; };
 		C0A9B0012FE000010000A102 /* logoutwarnings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A101 /* logoutwarnings.swift */; };
@@ -2243,6 +2245,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A141 /* SignalHandler.swift in Sources */,
+				C0A9B0012FE000010000A142 /* UNIXProcessInfo.swift in Sources */,
 				C0684E4F2DC5903E0091E774 /* osinstaller.swift in Sources */,
 				C0684DF92DBFE3D70091E774 /* scriptutils.swift in Sources */,
 				C0684DE72DBFDE0C0091E774 /* version.swift in Sources */,
