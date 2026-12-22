@@ -16,6 +16,7 @@
 //  See the License for the specific language governing permissions and
 //  limitations under the License.
 
+import Foundation
 import Testing
 
 private let PREFIX = "com.googlecode.munki."
@@ -177,3 +178,117 @@ struct launchdPlistsToLoadTests {
         #expect(Set(appusage + launchd) == Set(everythingButTheHelpers))
     }
 }
+
+// MARK: writing the plist
+
+/// A scratch directory that is removed afterward
+private final class PlistScratch {
+    let root: String
+
+    init() throws {
+        root = ((NSTemporaryDirectory() as NSString).resolvingSymlinksInPath as NSString)
+            .appendingPathComponent("launchdgroupsTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        // in case a test left the directory read-only
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root)
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    func path(_ name: String) -> String { return root + "/" + name }
+}
+
+struct writeLaunchdPlistTests {
+    private let job: [String: Any] = [
+        "Label": "com.googlecode.munki.installhelper-launchd",
+        "ProgramArguments": ["/usr/local/munki/libexec/installhelper"],
+        "RunAtLoad": true,
+        "EnvironmentVariables": ["INSTALLHELPER_RUN_TYPE": "launchd"],
+    ]
+    private let me = Int(getuid())
+    private let myGroup = Int(getgid())
+
+    private func attributes(_ path: String) throws -> [FileAttributeKey: Any] {
+        return try FileManager.default.attributesOfItem(atPath: path)
+    }
+
+    @Test func writesAPlistThatReadsBackTheSame() throws {
+        let scratch = try PlistScratch()
+        try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: me, group: myGroup)
+        let read = try #require(try readPlist(fromFile: scratch.path("job.plist")) as? PlistDict)
+        #expect(read["Label"] as? String == "com.googlecode.munki.installhelper-launchd")
+        #expect(read["RunAtLoad"] as? Bool == true)
+        #expect(read["ProgramArguments"] as? [String] == ["/usr/local/munki/libexec/installhelper"])
+        #expect((read["EnvironmentVariables"] as? [String: String])?["INSTALLHELPER_RUN_TYPE"] == "launchd")
+    }
+
+    @Test func givesThePlistTheModeLaunchdRequires() throws {
+        let scratch = try PlistScratch()
+        try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: me, group: myGroup)
+        #expect(try attributes(scratch.path("job.plist"))[.posixPermissions] as? Int == 0o644)
+    }
+
+    @Test func givesThePlistTheRequestedOwnerAndGroup() throws {
+        let scratch = try PlistScratch()
+        try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: me, group: myGroup)
+        let attrs = try attributes(scratch.path("job.plist"))
+        #expect(attrs[.ownerAccountID] as? Int == me)
+        #expect(attrs[.groupOwnerAccountID] as? Int == myGroup)
+    }
+
+    @Test func replacesAnExistingPlistAndFixesItsMode() throws {
+        let scratch = try PlistScratch()
+        try "old contents".write(toFile: scratch.path("job.plist"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: scratch.path("job.plist"))
+        try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: me, group: myGroup)
+        #expect(try readPlist(fromFile: scratch.path("job.plist")) is PlistDict)
+        #expect(try attributes(scratch.path("job.plist"))[.posixPermissions] as? Int == 0o644)
+    }
+
+    // MARK: failures
+
+    @Test func aDirectoryThatDoesNotExistIsAnErrorAndLeavesNothingBehind() throws {
+        let scratch = try PlistScratch()
+        #expect(throws: (any Error).self) {
+            try writeLaunchdPlist(job, toFile: scratch.path("missing/job.plist"), owner: me, group: myGroup)
+        }
+        #expect(!FileManager.default.fileExists(atPath: scratch.path("missing")))
+    }
+
+    /// root can write to a read-only directory, so this can't fail as root
+    @Test(.enabled(if: getuid() != 0))
+    func aFailedWriteLeavesAnExistingPlistAlone() throws {
+        let scratch = try PlistScratch()
+        try "the old plist".write(toFile: scratch.path("job.plist"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: scratch.root)
+        #expect(throws: (any Error).self) {
+            try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: me, group: myGroup)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.root)
+        #expect(try String(contentsOfFile: scratch.path("job.plist"), encoding: .utf8) == "the old plist")
+    }
+
+    // A plist with the wrong owner is no use to launchd. This one is written, but it can't be given
+    // to root, because we aren't root, which is the same failure setting the owner can have anywhere.
+    /// root can give a file to root, so this can't fail as root
+    @Test(.enabled(if: getuid() != 0))
+    func aPlistThatCannotBeGivenTheRightOwnerIsRemovedAgain() throws {
+        let scratch = try PlistScratch()
+        #expect(throws: (any Error).self) {
+            try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: 0, group: 0)
+        }
+        #expect(!FileManager.default.fileExists(atPath: scratch.path("job.plist")))
+    }
+
+    @Test(.enabled(if: getuid() != 0))
+    func noTemporaryFilesAreLeftBehindWhenTheOwnerCannotBeSet() throws {
+        let scratch = try PlistScratch()
+        #expect(throws: (any Error).self) {
+            try writeLaunchdPlist(job, toFile: scratch.path("job.plist"), owner: 0, group: 0)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.root).isEmpty)
+    }
+}
+

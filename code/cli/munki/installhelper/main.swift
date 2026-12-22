@@ -99,8 +99,8 @@ func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
     return labels
 }
 
-/// Creates and loads the installhelper launch daemon
-func createInstallHelperLaunchDaemon(_ group: String) {
+/// Creates and loads the installhelper launch daemon. Returns true if that worked.
+func createInstallHelperLaunchDaemon(_ group: String) -> Bool {
     // Set name and path based on the value of launchd_group
     let label = INSTALL_HELPER + group
     let launchDaemonPath = "/Library/LaunchDaemons/\(label).plist"
@@ -122,25 +122,23 @@ func createInstallHelperLaunchDaemon(_ group: String) {
         "ProgramArguments": ["/usr/local/munki/libexec/installhelper"],
         "RunAtLoad": true,
     ]
-    // write out launchd plist
+    // write out launchd plist, with the owner, group and mode launchd requires.
+    // If that fails there's nothing to load, so stop here
     do {
-        try writePlist(launchDaemon, toFile: launchDaemonPath)
-        // set owner, group and mode to those required
-        // by launchd
-        try FileManager.default.setAttributes(
-            [.ownerAccountID: 0,
-             .groupOwnerAccountID: 0,
-             .posixPermissions: 0o644],
-            ofItemAtPath: launchDaemonPath
-        )
+        try writeLaunchdPlist(launchDaemon, toFile: launchDaemonPath)
     } catch {
         log("ERROR: Could not create plist for launchd job \(label): \(error.localizedDescription)")
+        printStderr("ERROR: Could not create plist for launchd job \(label): \(error.localizedDescription)")
+        return false
     }
     // load the job
     let result = launchctl("bootstrap", "system", launchDaemonPath)
     if result.exitcode != 0 {
         log("ERROR: launchctl bootstrap error for \(label): \(result.exitcode): \(result.error)")
+        printStderr("ERROR: launchctl bootstrap error for \(label): \(result.exitcode): \(result.error)")
+        return false
     }
+    return true
 }
 
 /// If managedsoftwareupdate is running, wait until it exits before returning
@@ -412,7 +410,9 @@ func main() {
 
     if manualLaunch {
         log("Launched manually - arg: \(group)")
-        createInstallHelperLaunchDaemon(group)
+        if !createInstallHelperLaunchDaemon(group) {
+            exit(1)
+        }
     } else {
         log("Launched via launchd - arg: \(group)")
         reloadMunkiLaunchdJobs(group)
