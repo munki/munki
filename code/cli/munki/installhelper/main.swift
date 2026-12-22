@@ -71,7 +71,7 @@ func getMunkiLoginWindowLaunchdLabels() -> [String] {
 /// Takes launchctl list output and returns a list with just the labels of Munki jobs
 func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
     var labels: [String] = []
-    var results: CLIResults = if uid == 0 {
+    let results: CLIResults = if uid == 0 {
         // get root's list (LaunchDaemons)
         launchctl("list")
     } else {
