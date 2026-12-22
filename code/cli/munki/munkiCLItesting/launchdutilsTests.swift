@@ -1,5 +1,5 @@
 //
-//  launchdgroupsTests.swift
+//  launchdutilsTests.swift
 //  munkiCLItesting
 //
 //  Created by Greg Neagle on 12/22/26.
@@ -440,5 +440,266 @@ struct waitUntilNotRunningTests {
         let wait = FakeWait(pids: Array(repeating: Int32(9), count: 50))
         wait.run(interval: 10, logEvery: 100_000)
         #expect(wait.messages.count == 2)
+    }
+}
+
+// MARK: reading launchctl output
+
+/// `launchctl list`, in its real format: PID, status and label, separated by tabs
+private let launchctlListOutput = [
+    "PID\tStatus\tLabel",
+    "-\t0\tcom.apple.SafariHistoryServiceAgent",
+    "94331\t0\tcom.apple.progressd",
+    "-\t0\tcom.googlecode.munki.munki-notifier",
+    "40689\t-9\tcom.googlecode.munki.app_usage_monitor",
+    "-\t0\tcom.googlecode.munki.ManagedSoftwareCenter",
+    "-\t0\tcom.apple.enhancedloggingd",
+].joined(separator: "\n") + "\n"
+
+/// `launchctl print <domain>`, in its real format (trimmed): a block for each section, with the
+/// jobs as rows in "services"
+private let launchctlPrintOutput = [
+    "system = {",
+    "\ttype = system",
+    "\thandle = 0",
+    "\tservices = {",
+    "\t\t       0      0 \tcom.apple.xpc.launchd.domain.system",
+    "\t\t       0      0 \tcom.googlecode.munki.authrestartd",
+    "\t\t   40689   (cs) \tcom.googlecode.munki.app_usage_monitor",
+    "\t\t       0      - \tcom.googlecode.munki.logouthelper",
+    "\t\t   12345      0 \tcom.apple.cfprefsd.xpc.daemon",
+    "\t}",
+    "",
+    "\tunmanaged processes = {",
+    "\t}",
+    "",
+    "\tdisabled services = {",
+    "\t\t\"com.googlecode.munki.logouthelper\" => enabled",
+    "\t\t\"com.googlecode.munki.managedsoftwareupdate-check\" => disabled",
+    "\t}",
+    "}",
+].joined(separator: "\n") + "\n"
+
+private let munkiPrefix = "com.googlecode.munki."
+
+struct munkiLabelsInLaunchctlListTests {
+    @Test func findsTheMunkiLabelsInOrder() {
+        #expect(munkiLabels(inLaunchctlList: launchctlListOutput, prefix: munkiPrefix) == [
+            "com.googlecode.munki.munki-notifier",
+            "com.googlecode.munki.app_usage_monitor",
+            "com.googlecode.munki.ManagedSoftwareCenter",
+        ])
+    }
+
+    @Test func theHeaderRowIsNotALabel() {
+        #expect(munkiLabels(inLaunchctlList: "PID\tStatus\tLabel\n", prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func otherLabelsAreIgnored() {
+        let output = "-\t0\tcom.apple.foo\n123\t0\torg.example.bar\n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func aMissingPidOrANegativeStatusIsFine() {
+        let output = "-\t0\tcom.googlecode.munki.a\n77\t-9\tcom.googlecode.munki.b\n88\t78\tcom.googlecode.munki.c\n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix).count == 3)
+    }
+
+    @Test func spacesAsWellAsTabsSeparateTheFields() {
+        let output = "  -     0   com.googlecode.munki.a  \n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix) == ["com.googlecode.munki.a"])
+    }
+
+    @Test func trailingSpacesDoNotBecomePartOfTheLabel() {
+        let output = "-\t0\tcom.googlecode.munki.a   \t \n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix) == ["com.googlecode.munki.a"])
+    }
+
+    @Test func aLineNeedsAllThreeFields() {
+        // only a status and a label, or only a label: not a job row
+        let output = "0\tcom.googlecode.munki.a\ncom.googlecode.munki.b\n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func theLabelMustBeginWithThePrefix() {
+        let output = "-\t0\torg.example.com.googlecode.munki.a\n-\t0\tcom.googlecode.munkix\n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func emptyOutputAndBlankLinesGiveNothing() {
+        #expect(munkiLabels(inLaunchctlList: "", prefix: munkiPrefix).isEmpty)
+        #expect(munkiLabels(inLaunchctlList: "\n\n\n", prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func aLabelListedTwiceIsReturnedTwice() {
+        let output = "-\t0\tcom.googlecode.munki.a\n-\t0\tcom.googlecode.munki.a\n"
+        #expect(munkiLabels(inLaunchctlList: output, prefix: munkiPrefix).count == 2)
+    }
+
+    @Test func aDifferentPrefixSelectsDifferentLabels() {
+        #expect(munkiLabels(inLaunchctlList: launchctlListOutput, prefix: "com.apple.") == [
+            "com.apple.SafariHistoryServiceAgent", "com.apple.progressd", "com.apple.enhancedloggingd",
+        ])
+    }
+
+    @Test func outputWithoutATrailingNewlineIsRead() {
+        #expect(munkiLabels(inLaunchctlList: "-\t0\tcom.googlecode.munki.a", prefix: munkiPrefix).count == 1)
+    }
+}
+
+struct munkiLabelsInLaunchctlPrintTests {
+    @Test func findsTheMunkiJobsInTheServicesSection() {
+        #expect(munkiLabels(inLaunchctlPrint: launchctlPrintOutput, prefix: munkiPrefix) == [
+            "com.googlecode.munki.authrestartd",
+            "com.googlecode.munki.app_usage_monitor",
+            "com.googlecode.munki.logouthelper",
+        ])
+    }
+
+    @Test func aFlagInTheStatusColumnDoesNotMatter() {
+        // "(cs)" is in the status column of the running job's row
+        let output = "\t\t   40689   (cs) \tcom.googlecode.munki.app_usage_monitor\n"
+        #expect(munkiLabels(inLaunchctlPrint: output, prefix: munkiPrefix) == ["com.googlecode.munki.app_usage_monitor"])
+    }
+
+    @Test func linesThatOnlyMentionALabelAreNotJobs() {
+        let output = [
+            "\t\t\"com.googlecode.munki.logouthelper\" => enabled",
+            "\t\t\"com.googlecode.munki.managedsoftwareupdate-check\" => disabled",
+        ].joined(separator: "\n")
+        #expect(munkiLabels(inLaunchctlPrint: output, prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func sectionHeadersAreNotLabels() {
+        let output = "system = {\n\tservices = {\n\t}\n\tdisabled services = {\n\t}\n}\n"
+        #expect(munkiLabels(inLaunchctlPrint: output, prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func otherLabelsAreIgnored() {
+        #expect(munkiLabels(inLaunchctlPrint: launchctlPrintOutput, prefix: "org.example.").isEmpty)
+        #expect(munkiLabels(inLaunchctlPrint: launchctlPrintOutput, prefix: "com.apple.") == [
+            "com.apple.xpc.launchd.domain.system", "com.apple.cfprefsd.xpc.daemon",
+        ])
+    }
+
+    /// unlike `launchctl list`, a line doesn't need three fields (a loginwindow job might have only a label)
+    @Test func aLineWithJustALabelCounts() {
+        #expect(munkiLabels(inLaunchctlPrint: "com.googlecode.munki.a\n", prefix: munkiPrefix) == ["com.googlecode.munki.a"])
+    }
+
+    @Test func aDomainWithNoJobsGivesNothing() {
+        let output = "loginwindow = {\n\ttype = login window\n\tservices = {\n\t}\n}\n"
+        #expect(munkiLabels(inLaunchctlPrint: output, prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func emptyOutputGivesNothing() {
+        #expect(munkiLabels(inLaunchctlPrint: "", prefix: munkiPrefix).isEmpty)
+    }
+
+    @Test func theErrorMessageForADomainWeCannotPrintGivesNothing() {
+        // what launchctl says (on stdout/stderr) when we're not at the loginwindow
+        #expect(munkiLabels(inLaunchctlPrint: "Could not print domain: 1: Operation not permitted\n", prefix: munkiPrefix).isEmpty)
+    }
+
+    /// Today the parser takes any line that ends in a label, in any section, and Munki's labels are
+    /// only in "services". This documents that, so a change to it is a decision and not an accident.
+    @Test func aLabelAtTheEndOfALineInAnotherSectionIsAlsoFound() {
+        let output = "\tservices = {\n\t}\n\tsomething else = {\n\t\t  x  y  com.googlecode.munki.a\n\t}\n"
+        #expect(munkiLabels(inLaunchctlPrint: output, prefix: munkiPrefix) == ["com.googlecode.munki.a"])
+    }
+
+    @Test func theLoginwindowLabelsCanBeSubtractedFromTheDaemonLabels() {
+        // how getMunkiLaunchdLabels uses the two parsers together
+        let daemons = munkiLabels(inLaunchctlList: launchctlListOutput, prefix: munkiPrefix)
+        let loginwindow = munkiLabels(inLaunchctlPrint: launchctlPrintOutput, prefix: munkiPrefix)
+        let onlyDaemons = daemons.filter { !loginwindow.contains($0) }
+        #expect(onlyDaemons == [
+            "com.googlecode.munki.munki-notifier", "com.googlecode.munki.ManagedSoftwareCenter",
+        ])
+    }
+}
+
+struct isMunkiLaunchdPlistNameTests {
+    @Test func theRealMunkiPlistNamesMatch() {
+        for name in [
+            "com.googlecode.munki.managedsoftwareupdate-check.plist",
+            "com.googlecode.munki.authrestartd.plist",
+            "com.googlecode.munki.installhelper-launchd.plist",
+            "com.googlecode.munki.app_usage_monitor.plist",
+            "com.googlecode.munki.ManagedSoftwareCenter.plist",
+        ] {
+            #expect(isMunkiLaunchdPlistName(name, prefix: munkiPrefix), "\(name)")
+        }
+    }
+
+    @Test func otherPlistsDoNot() {
+        for name in [
+            "com.apple.something.plist",
+            "org.example.com.googlecode.munki.foo.plist",
+            "com.googlecode.munkifoo.plist", // no dot after "munki"
+            "com.googlecode.munki.plist", // nothing between the prefix and ".plist"
+            "com.googlecode.munki.foo.plist.bak",
+            "com.googlecode.munki.foo.txt",
+            "com.googlecode.munki.foo",
+            "COM.GOOGLECODE.MUNKI.foo.plist",
+            "com.googlecode.munki.foo.PLIST",
+            ".DS_Store",
+            "",
+        ] {
+            #expect(!isMunkiLaunchdPlistName(name, prefix: munkiPrefix), "\(name.debugDescription)")
+        }
+    }
+
+    @Test func theMatchIsOnTheFileNameAndNotAPath() {
+        #expect(!isMunkiLaunchdPlistName("/Library/LaunchDaemons/com.googlecode.munki.foo.plist", prefix: munkiPrefix))
+    }
+
+    @Test func aNameWithPatternCharactersStillMatchesAfterThePrefix() {
+        #expect(isMunkiLaunchdPlistName("com.googlecode.munki.a[b]*?.plist", prefix: munkiPrefix))
+    }
+}
+
+struct launchAgentTypeTests {
+    @Test func aPlistThatCouldNotBeReadIsInvalid() {
+        #expect(launchAgentType(forPlist: nil) == .invalid)
+    }
+
+    @Test func aPlistWithoutALabelIsInvalid() {
+        #expect(launchAgentType(forPlist: ["ProgramArguments": ["/bin/true"]]) == .invalid)
+        #expect(launchAgentType(forPlist: [:]) == .invalid)
+    }
+
+    @Test func aLabelThatIsNotAStringIsInvalid() {
+        #expect(launchAgentType(forPlist: ["Label": 5]) == .invalid)
+        #expect(launchAgentType(forPlist: ["Label": ["a"]]) == .invalid)
+    }
+
+    @Test func anOrdinaryAgentIsAUserAgent() {
+        #expect(launchAgentType(forPlist: ["Label": "com.googlecode.munki.a"]) == .user)
+    }
+
+    @Test func aLoginWindowSessionTypeMakesItALoginwindowAgent() {
+        let plist: PlistDict = ["Label": "com.googlecode.munki.MunkiStatus", "LimitLoadToSessionType": "LoginWindow"]
+        #expect(launchAgentType(forPlist: plist) == .loginwindow)
+    }
+
+    @Test func aListOfSessionTypesIncludingLoginWindowMakesItALoginwindowAgent() {
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": ["LoginWindow"]]) == .loginwindow)
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": ["Aqua", "LoginWindow"]]) == .loginwindow)
+    }
+
+    @Test func otherSessionTypesAreUserAgents() {
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": "Aqua"]) == .user)
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": ["Aqua"]]) == .user)
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": []]) == .user)
+    }
+
+    @Test func theSessionTypeIsCaseSensitive() {
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": "loginwindow"]) == .user)
+    }
+
+    @Test func aSessionTypeOfTheWrongKindIsIgnored() {
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": 5]) == .user)
+        #expect(launchAgentType(forPlist: ["Label": "a", "LimitLoadToSessionType": [1, 2]]) == .user)
     }
 }

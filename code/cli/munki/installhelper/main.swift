@@ -55,20 +55,11 @@ func getMunkiLoginWindowLaunchdLabels() -> [String] {
     if results.exitcode != 0 {
         return []
     }
-    var labels: [String] = []
-    for line in results.output.split(separator: "\n") {
-        let parts = line.split(whereSeparator: { "\t ".contains($0) })
-        let lastPart = String(parts.last ?? "")
-        if lastPart.hasPrefix(LAUNCHD_PREFIX) {
-            labels.append(lastPart)
-        }
-    }
-    return labels
+    return munkiLabels(inLaunchctlPrint: results.output, prefix: LAUNCHD_PREFIX)
 }
 
 /// Takes launchctl list output and returns a list with just the labels of Munki jobs
 func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
-    var labels: [String] = []
     let results: CLIResults = if uid == 0 {
         // get root's list (LaunchDaemons)
         launchctl("list")
@@ -77,16 +68,7 @@ func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
         launchctl("asuser", String(uid), "/bin/launchctl", "list")
     }
 
-    for line in results.output.split(separator: "\n") {
-        // Get the launchd label from the output
-        let parts = line.split(whereSeparator: { "\t ".contains($0) })
-        if parts.count > 2 {
-            let lastPart = String(parts.last ?? "")
-            if lastPart.hasPrefix(LAUNCHD_PREFIX) {
-                labels.append(lastPart)
-            }
-        }
-    }
+    var labels = munkiLabels(inLaunchctlList: results.output, prefix: LAUNCHD_PREFIX)
 
     if uid == 0 {
         // remove any loginwindow agent labels from the list
@@ -157,7 +139,7 @@ func getMunkiLaunchdPlists(_ type: String) -> [String] {
     var launchdItems: [String] = []
     let items = (try? FileManager.default.contentsOfDirectory(atPath: "/Library/\(type)")) ?? []
     for name in items {
-        if fnmatch("\(LAUNCHD_PREFIX)*.plist", name, 0) == 0 {
+        if isMunkiLaunchdPlistName(name, prefix: LAUNCHD_PREFIX) {
             launchdItems.append("/Library/\(type)/\(name)")
         }
     }
@@ -172,31 +154,9 @@ func getLaunchdLabel(_ launchAgentPath: String) -> String? {
     return agentContent["Label"] as? String
 }
 
-/// Used to help us identify loginwindow launchd plists
-enum LaunchAgentType {
-    case invalid
-    case loginwindow
-    case user
-}
-
-/// This attempts to tell the difference between loginwindow agents and normal user agents
-/// agents can actually have multiple types, but Munki itself only has normal user agents ("Aqua") and
-/// loginwindow agents, so this implementation is a bit simplistic
+/// Reads the launchd plist at launchAgentPath and tells loginwindow agents from normal user agents
 func getLaunchAgentType(_ launchAgentPath: String) -> LaunchAgentType {
-    guard let agentContent = try? readPlist(fromFile: launchAgentPath) as? PlistDict, agentContent["Label"] is String else {
-        return .invalid
-    }
-    if let sessionType = agentContent["LimitLoadToSessionType"] as? String,
-       sessionType == "LoginWindow"
-    {
-        return .loginwindow
-    }
-    if let sessionTypes = agentContent["LimitLoadToSessionType"] as? [String],
-       sessionTypes.contains("LoginWindow")
-    {
-        return .loginwindow
-    }
-    return .user
+    return launchAgentType(forPlist: try? readPlist(fromFile: launchAgentPath) as? PlistDict)
 }
 
 /// Return an array of pathnames for Munki LaunchDaemons

@@ -1,5 +1,5 @@
 //
-//  launchdgroups.swift
+//  launchdutils.swift
 //  munki
 //
 //  Created by Greg Neagle on 12/22/26.
@@ -149,4 +149,77 @@ func waitUntilNotRunning(
         }
     }
     log("\(name) is not running, proceeding (waited \(describeDuration(now() - start)))...")
+}
+
+// MARK: reading launchctl output and launchd plists
+
+/// Used to help us identify loginwindow launchd plists
+enum LaunchAgentType {
+    case invalid
+    case loginwindow
+    case user
+}
+
+/// This attempts to tell the difference between loginwindow agents and normal user agents.
+/// Agents can actually have multiple types, but Munki itself only has normal user agents ("Aqua") and
+/// loginwindow agents, so this implementation is a bit simplistic.
+/// `plist` is the contents of the agent's plist, or nil if it couldn't be read.
+func launchAgentType(forPlist plist: PlistDict?) -> LaunchAgentType {
+    guard let plist, plist["Label"] is String else {
+        return .invalid
+    }
+    if let sessionType = plist["LimitLoadToSessionType"] as? String,
+       sessionType == "LoginWindow"
+    {
+        return .loginwindow
+    }
+    if let sessionTypes = plist["LimitLoadToSessionType"] as? [String],
+       sessionTypes.contains("LoginWindow")
+    {
+        return .loginwindow
+    }
+    return .user
+}
+
+/// Returns true if `name` is the file name of a Munki launchd plist: `prefix`, then anything, then ".plist"
+func isMunkiLaunchdPlistName(_ name: String, prefix: String) -> Bool {
+    return fnmatch("\(prefix)*.plist", name, 0) == 0
+}
+
+/// The fields in a line of launchctl output, which are separated by tabs and spaces
+private func launchctlFields(_ line: Substring) -> [Substring] {
+    return line.split(whereSeparator: { "\t ".contains($0) })
+}
+
+/// Returns the labels beginning with `prefix` in the output of `launchctl list`, in order.
+/// The output has a header row and then a row for each job of PID, status and label:
+///     PID<tab>Status<tab>Label
+///     -<tab>0<tab>com.googlecode.munki.ManagedSoftwareCenter
+///     40689<tab>-9<tab>com.googlecode.munki.app_usage_monitor
+/// A line has to have all three fields to count.
+func munkiLabels(inLaunchctlList output: String, prefix: String) -> [String] {
+    var labels = [String]()
+    for line in output.split(separator: "\n") {
+        let fields = launchctlFields(line)
+        if fields.count > 2, let label = fields.last, label.hasPrefix(prefix) {
+            labels.append(String(label))
+        }
+    }
+    return labels
+}
+
+/// Returns the labels beginning with `prefix` in the output of `launchctl print <domain>`, in order.
+/// The output describes the whole domain. The jobs are rows in its "services" section, like
+///     <tab><tab>       0      0 <tab>com.googlecode.munki.authrestartd
+///     <tab><tab>   40689   (cs) <tab>com.googlecode.munki.app_usage_monitor
+/// so we take any line that ends in a label. Other lines that mention a label, like
+/// `"com.googlecode.munki.logouthelper" => enabled`, end in something else and don't count.
+func munkiLabels(inLaunchctlPrint output: String, prefix: String) -> [String] {
+    var labels = [String]()
+    for line in output.split(separator: "\n") {
+        if let label = launchctlFields(line).last, label.hasPrefix(prefix) {
+            labels.append(String(label))
+        }
+    }
+    return labels
 }
