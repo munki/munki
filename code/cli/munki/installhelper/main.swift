@@ -373,7 +373,7 @@ func main() {
     // check to see if we"re root
     if NSUserName() != "root" {
         printStderr("You must run this as root!")
-        exit(-1)
+        exit(1)
     }
 
     rotateLog(LOGFILENAME, ifLargerThan: 1_000_000)
@@ -398,7 +398,7 @@ func main() {
         log("ERROR: Unknown launchd group: \(group)")
         printStderr("ERROR: Unknown launchd group: \(group)")
         printStderr("Must be one of \(VALID_GROUPS.joined(separator: ", "))")
-        exit(-1)
+        exit(1)
     }
 
     if manualLaunch {
