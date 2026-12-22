@@ -56,7 +56,11 @@ func createPkgInfoFromPkg(_ pkgpath: String,
                 let filesize = (attributes as NSDictionary).fileSize()
                 info["installer_item_size"] = Int(filesize / 1024)
             }
-            info["installer_item_hash"] = sha256hash(file: pkgpath)
+            if let hash = sha256hash(file: pkgpath) {
+                info["installer_item_hash"] = hash
+            } else {
+                printStderr("WARNING: Could not read \(pkgpath) to get its hash.")
+            }
         }
     }
     return info
@@ -411,7 +415,11 @@ func createPkgInfoFromDmg(_ dmgpath: String,
             let filesize = (attributes as NSDictionary).fileSize()
             info["installer_item_size"] = Int(filesize / 1024)
         }
-        info["installer_item_hash"] = sha256hash(file: dmgpath)
+        if let hash = sha256hash(file: dmgpath) {
+            info["installer_item_hash"] = hash
+        } else {
+            printStderr("WARNING: Could not read \(dmgpath) to get its hash.")
+        }
     }
     // eject the dmg
     if !wasAlreadyMounted {
@@ -546,7 +554,11 @@ func makepkginfo(_ filepath: String?,
             }
             pkginfo["uninstaller_item_location"] = repoPkgPath(uninstalleritem)
 
-            pkginfo["uninstaller_item_hash"] = sha256hash(file: uninstalleritem)
+            if let hash = sha256hash(file: uninstalleritem) {
+                pkginfo["uninstaller_item_hash"] = hash
+            } else {
+                printStderr("WARNING: Could not read \(uninstalleritem) to get its hash.")
+            }
             if let attributes = try? FileManager.default.attributesOfItem(atPath: uninstalleritem) {
                 let filesize = (attributes as NSDictionary).fileSize()
                 pkginfo["uninstaller_item_size"] = Int(filesize / 1024)

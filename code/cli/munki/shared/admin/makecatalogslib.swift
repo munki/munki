@@ -118,7 +118,11 @@ struct CatalogsMaker {
                     // try to use sha256hash(file:) first as it's more
                     // memory efficient
                     if let filepath = repo.pathFor("icons/" + icon) {
-                        iconHashes[icon] = sha256hash(file: filepath)
+                        if let hash = sha256hash(file: filepath) {
+                            iconHashes[icon] = hash
+                        } else {
+                            warnings.append("WARNING: Could not read icons/\(icon) to get its hash. Leaving it out of the icon hashes.")
+                        }
                     } else {
                         let icondata = try await repo.get("icons/" + icon)
                         iconHashes[icon] = sha256hash(data: icondata)
@@ -201,7 +205,11 @@ struct CatalogsMaker {
                         // Get the actual installer hash
                         let actualHash: String
                         if let filepath = repo.pathFor("pkgs/" + installeritemlocation) {
-                            actualHash = sha256hash(file: filepath)
+                            guard let fileHash = sha256hash(file: filepath) else {
+                                warnings.append("WARNING: error reading \(installeritemlocation) to verify hash for \(identifier)")
+                                return false
+                            }
+                            actualHash = fileHash
                         } else {
                             let pkgData = try await repo.get("pkgs/" + installeritemlocation)
                             actualHash = sha256hash(data: pkgData)

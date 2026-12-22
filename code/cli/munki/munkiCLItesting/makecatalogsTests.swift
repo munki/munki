@@ -72,11 +72,12 @@ private final class ScratchRepo: Repo {
         return root + "/" + identifier
     }
 
-    func addPkginfo(_ name: String, catalogs: [String], installerItem: String? = nil) throws {
+    func addPkginfo(_ name: String, catalogs: [String], installerItem: String? = nil, installerHash: String? = nil) throws {
         var pkginfo: PlistDict = ["name": name, "version": "1.0", "catalogs": catalogs, "installer_type": "nopkg"]
         if let installerItem {
             pkginfo["installer_type"] = nil
             pkginfo["installer_item_location"] = installerItem
+            pkginfo["installer_item_hash"] = installerHash
         }
         try plistToData(pkginfo).write(to: URL(fileURLWithPath: root + "/pkgsinfo/" + name + ".plist"))
     }
@@ -208,6 +209,54 @@ struct makecatalogsEmptyListingTests {
         #expect(maker.errors.isEmpty)
         #expect(maker.warnings.contains { $0.contains("missing installer item: Foo.pkg") })
         #expect(repo.catalogFiles() == ["all", "production"])
+    }
+}
+
+/// Makes the file unreadable, and returns false if that makes no difference (as it doesn't to root)
+private func makeUnreadable(_ path: String) -> Bool {
+    chmod(path, 0)
+    return FileManager.default.contents(atPath: path) == nil
+}
+
+struct fileHashTests {
+    @Test func hashOfAFile() throws {
+        let path = NSTemporaryDirectory() + "hash-" + UUID().uuidString
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: path))
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(sha256hash(file: path) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
+    @Test func aFileThatCantBeOpenedHasNoHash() {
+        #expect(sha256hash(file: NSTemporaryDirectory() + "no-such-file-" + UUID().uuidString) == nil)
+    }
+}
+
+struct makecatalogsHashTests {
+    @Test func anUnreadableIconIsLeftOutOfTheHashesWithAWarning() async throws {
+        let repo = try ScratchRepo()
+        try Data("good".utf8).write(to: URL(fileURLWithPath: repo.root + "/icons/Good.png"))
+        let badPath = repo.root + "/icons/Bad.png"
+        try Data("bad".utf8).write(to: URL(fileURLWithPath: badPath))
+        guard makeUnreadable(badPath) else { return } // (running as root)
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(skipPkgCheck: true))
+        await maker.makecatalogs()
+        let hashes = try await readPlist(fromData: repo.get("icons/_icon_hashes.plist")) as? [String: String]
+        #expect(hashes == ["Good.png": sha256hash(data: Data("good".utf8))])
+        #expect(maker.errors.isEmpty)
+        #expect(maker.warnings.contains { $0.contains("icons/Bad.png") })
+    }
+
+    @Test func anUnreadableInstallerIsNotReportedAsAHashMismatch() async throws {
+        let repo = try ScratchRepo()
+        try repo.addPkginfo("Foo", catalogs: ["production"], installerItem: "Foo.pkg", installerHash: "abc")
+        let pkgPath = repo.root + "/pkgs/Foo.pkg"
+        try Data("pkg".utf8).write(to: URL(fileURLWithPath: pkgPath))
+        guard makeUnreadable(pkgPath) else { return } // (running as root)
+        var maker = try await CatalogsMaker(repo: repo, options: MakeCatalogOptions(checkHashes: true))
+        await maker.makecatalogs()
+        #expect(maker.warnings.contains { $0.contains("error reading Foo.pkg to verify hash") })
+        #expect(!maker.warnings.contains { $0.contains("does not match") })
+        #expect(!maker.warnings.contains { $0.contains("N/A") })
     }
 }
 

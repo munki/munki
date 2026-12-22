@@ -39,9 +39,10 @@ func sha256hash(data: Data) -> String {
     return hashed.compactMap { String(format: "%02x", $0) }.joined()
 }
 
-func sha256hash(file: String) -> String {
+/// Returns the sha256 hash of the file at `file`, or nil if the file can't be opened
+func sha256hash(file: String) -> String? {
     guard let handle = FileHandle(forReadingAtPath: file) else {
-        return "N/A"
+        return nil
     }
     defer { handle.closeFile() }
     var hasher = SHA256()
