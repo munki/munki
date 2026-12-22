@@ -94,3 +94,60 @@ func writeLaunchdPlist(_ plist: [String: Any], toFile path: String, owner: Int =
     }
 }
 
+/// Formats a length of time for a log message, like "45s", "7m 05s" or "2h 03m 10s"
+func describeDuration(_ seconds: TimeInterval) -> String {
+    let total = max(0, Int(seconds))
+    let hours = total / 3600
+    let minutes = (total % 3600) / 60
+    let secs = total % 60
+    if hours > 0 {
+        return String(format: "%dh %02dm %02ds", hours, minutes, secs)
+    }
+    if minutes > 0 {
+        return String(format: "%dm %02ds", minutes, secs)
+    }
+    return "\(secs)s"
+}
+
+/// Waits, checking every `interval` seconds, until the process we're waiting for isn't running.
+/// There's no limit on how long that can take, so the log has to stay small however long it is:
+/// we say when the wait starts and ends, when the process we're waiting for changes, and no more
+/// than once every `logEvery` seconds in between.
+/// - Parameters:
+///   - name: what we're waiting for, for log messages
+///   - runningPid: returns the pid of the process we're waiting for, or nil if it isn't running
+///   - sleep, now: the pause and the clock (in seconds, and only ever moving forward), which tests replace
+func waitUntilNotRunning(
+    _ name: String,
+    runningPid: () -> Int32?,
+    interval: TimeInterval = 10,
+    logEvery: TimeInterval = 300,
+    sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+    now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    log: (String) -> Void
+) {
+    guard var pid = runningPid() else {
+        log("\(name) is not running, proceeding...")
+        return
+    }
+    let start = now()
+    var lastLogged = start
+    log("\(name) is running as pid \(pid). Waiting for it to exit (checking every \(Int(interval)) seconds)...")
+    while true {
+        sleep(interval)
+        guard let current = runningPid() else {
+            break
+        }
+        let elapsed = now() - start
+        if current != pid {
+            pid = current
+            lastLogged = now()
+            log("\(name) is now running as pid \(pid); still waiting (\(describeDuration(elapsed)) so far)...")
+        } else if now() - lastLogged >= logEvery {
+            lastLogged = now()
+            log("Still waiting for \(name) (pid \(pid)) to exit; \(describeDuration(elapsed)) so far...")
+        }
+    }
+    log("\(name) is not running, proceeding (waited \(describeDuration(now() - start)))...")
+}
+

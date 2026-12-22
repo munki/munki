@@ -143,18 +143,11 @@ func createInstallHelperLaunchDaemon(_ group: String) -> Bool {
 
 /// If managedsoftwareupdate is running, wait until it exits before returning
 func waitForManagedSoftwareUpdateToExit() {
-    while true {
-        if let msuPid = anotherManagedsoftwareupdateInstanceRunning() {
-            log(String(repeating: "*", count: 60))
-            log("\(PROG_NAME) is running as pid \(msuPid).")
-            log("Checking again in 10 seconds...")
-            log(String(repeating: "*", count: 60))
-            usleep(10_000_000)
-        } else {
-            break
-        }
-    }
-    log("\(PROG_NAME) is not running, proceeding...")
+    waitUntilNotRunning(
+        PROG_NAME,
+        runningPid: { anotherManagedsoftwareupdateInstanceRunning()?.pid },
+        log: { log($0) }
+    )
 }
 
 /// get a list of Munki launchd plists (either LaunchAgents or LaunchDaemons)

@@ -292,3 +292,150 @@ struct writeLaunchdPlistTests {
     }
 }
 
+// MARK: waiting for managedsoftwareupdate
+
+struct describeDurationTests {
+    @Test func secondsMinutesAndHours() {
+        #expect(describeDuration(0) == "0s")
+        #expect(describeDuration(45) == "45s")
+        #expect(describeDuration(60) == "1m 00s")
+        #expect(describeDuration(425) == "7m 05s")
+        #expect(describeDuration(3600) == "1h 00m 00s")
+        #expect(describeDuration(7390) == "2h 03m 10s")
+        #expect(describeDuration(100_000) == "27h 46m 40s")
+    }
+
+    @Test func fractionsAreDroppedAndNegativesAreZero() {
+        #expect(describeDuration(59.9) == "59s")
+        #expect(describeDuration(-5) == "0s")
+    }
+}
+
+/// Plays the process we're waiting for, the clock and the log
+private final class FakeWait {
+    /// what runningPid returns on each call, one entry per call, then nil forever
+    var pids: [Int32?]
+    var clock = 1000.0
+    var sleeps = [TimeInterval]()
+    var logs = [(time: TimeInterval, message: String)]()
+    var checks = 0
+
+    init(pids: [Int32?]) {
+        self.pids = pids
+    }
+
+    func run(interval: TimeInterval = 10, logEvery: TimeInterval = 300) {
+        waitUntilNotRunning(
+            "managedsoftwareupdate",
+            runningPid: {
+                checks += 1
+                return pids.isEmpty ? nil : pids.removeFirst()
+            },
+            interval: interval,
+            logEvery: logEvery,
+            sleep: { seconds in
+                sleeps.append(seconds)
+                clock += seconds
+            },
+            now: { clock },
+            log: { logs.append((clock, $0)) }
+        )
+    }
+
+    var messages: [String] { logs.map(\.message) }
+}
+
+struct waitUntilNotRunningTests {
+    @Test func doesNotWaitWhenItIsNotRunning() {
+        let wait = FakeWait(pids: [nil])
+        wait.run()
+        #expect(wait.sleeps.isEmpty)
+        #expect(wait.messages == ["managedsoftwareupdate is not running, proceeding..."])
+    }
+
+    @Test func waitsUntilItExits() {
+        let wait = FakeWait(pids: [123, 123, 123, nil])
+        wait.run()
+        #expect(wait.sleeps == [10, 10, 10])
+        #expect(wait.checks == 4)
+    }
+
+    @Test func aShortWaitIsLoggedOnceAtTheStartAndOnceAtTheEnd() {
+        let wait = FakeWait(pids: [123, 123, 123, 123, nil])
+        wait.run()
+        #expect(wait.messages.count == 2)
+        #expect(wait.messages[0].contains("running as pid 123"))
+        #expect(wait.messages[1].contains("not running, proceeding"))
+        #expect(wait.messages[1].contains("waited 40s"))
+    }
+
+    // This used to be four lines every ten seconds, for as long as it took
+    @Test func aVeryLongWaitStillGivesAShortLog() {
+        // ten hours: 3,600 checks, ten seconds apart
+        let wait = FakeWait(pids: Array(repeating: Int32(4242), count: 3600))
+        wait.run()
+        #expect(wait.checks == 3601)
+        // start, end, and one every five minutes (120) in between, not 4 per check (14,400)
+        #expect(wait.messages.count <= 125)
+        #expect(wait.messages.count >= 100)
+    }
+
+    @Test func progressIsLoggedNoMoreOftenThanTheLogInterval() {
+        let wait = FakeWait(pids: Array(repeating: Int32(7), count: 1000))
+        wait.run(interval: 10, logEvery: 300)
+        let progress = wait.logs.filter { $0.message.hasPrefix("Still waiting") }
+        #expect(progress.count > 5)
+        for (earlier, later) in zip(progress, progress.dropFirst()) {
+            #expect(later.time - earlier.time >= 300)
+        }
+    }
+
+    @Test func progressMessagesSayHowLongWeHaveWaited() {
+        let wait = FakeWait(pids: Array(repeating: Int32(7), count: 100))
+        wait.run()
+        let progress = wait.messages.filter { $0.hasPrefix("Still waiting") }
+        #expect(progress.first?.contains("5m 00s so far") == true)
+        #expect(progress.first?.contains("pid 7") == true)
+    }
+
+    @Test func aDifferentProcessIsNoticedAndLogged() {
+        let wait = FakeWait(pids: [100, 100, 200, 200, nil])
+        wait.run()
+        #expect(wait.messages.contains { $0.contains("now running as pid 200") })
+        #expect(wait.messages.filter { $0.contains("pid 100") }.count == 1)
+    }
+
+    @Test func aNewProcessRestartsTheQuietPeriod() {
+        // 100 for 290 seconds, then 200: no progress line is due right after the change
+        let wait = FakeWait(pids: Array(repeating: Int32(100), count: 29) + Array(repeating: Int32(200), count: 20))
+        wait.run()
+        #expect(wait.messages.contains { $0.contains("now running as pid 200") })
+        #expect(!wait.messages.contains { $0.hasPrefix("Still waiting") && $0.contains("pid 200") && $0.contains("5m 00s") })
+    }
+
+    @Test func checksAtTheRequestedInterval() {
+        let wait = FakeWait(pids: [1, 1, nil])
+        wait.run(interval: 2.5)
+        #expect(wait.sleeps == [2.5, 2.5])
+    }
+
+    @Test func theStartMessageSaysHowOftenItChecks() {
+        let wait = FakeWait(pids: [1, nil])
+        wait.run(interval: 10)
+        #expect(wait.messages[0].contains("checking every 10 seconds"))
+    }
+
+    @Test func theLogNamesThePidAndNotTheWholeProcessRecord() {
+        let wait = FakeWait(pids: [555, nil])
+        wait.run()
+        #expect(wait.messages[0].contains("pid 555."))
+        #expect(!wait.messages.joined().contains("UNIXProcessInfo"))
+    }
+
+    @Test func aLogIntervalLongerThanTheWaitMeansNoProgressMessages() {
+        let wait = FakeWait(pids: Array(repeating: Int32(9), count: 50))
+        wait.run(interval: 10, logEvery: 100_000)
+        #expect(wait.messages.count == 2)
+    }
+}
+
