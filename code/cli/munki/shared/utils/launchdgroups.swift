@@ -150,4 +150,3 @@ func waitUntilNotRunning(
     }
     log("\(name) is not running, proceeding (waited \(describeDuration(now() - start)))...")
 }
-

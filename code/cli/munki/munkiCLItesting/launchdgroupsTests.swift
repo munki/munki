@@ -112,7 +112,7 @@ struct launchdPlistsToLoadTests {
         #expect(loadForDaemons("appusage") == [appUsageDaemonPlist])
     }
 
-    // This used to load every Munki job, which would also have enabled any an admin had disabled
+    /// This used to load every Munki job, which would also have enabled any an admin had disabled
     @Test func appusageGroupLoadsNothingIfThereIsNoAppUsagePlist() {
         let withoutAppUsage = daemonPlists.filter { $0 != appUsageDaemonPlist }
         #expect(!withoutAppUsage.isEmpty)
@@ -197,7 +197,9 @@ private final class PlistScratch {
         try? FileManager.default.removeItem(atPath: root)
     }
 
-    func path(_ name: String) -> String { return root + "/" + name }
+    func path(_ name: String) -> String {
+        return root + "/" + name
+    }
 }
 
 struct writeLaunchdPlistTests {
@@ -270,8 +272,8 @@ struct writeLaunchdPlistTests {
         #expect(try String(contentsOfFile: scratch.path("job.plist"), encoding: .utf8) == "the old plist")
     }
 
-    // A plist with the wrong owner is no use to launchd. This one is written, but it can't be given
-    // to root, because we aren't root, which is the same failure setting the owner can have anywhere.
+    /// A plist with the wrong owner is no use to launchd. This one is written, but it can't be given
+    /// to root, because we aren't root, which is the same failure setting the owner can have anywhere.
     /// root can give a file to root, so this can't fail as root
     @Test(.enabled(if: getuid() != 0))
     func aPlistThatCannotBeGivenTheRightOwnerIsRemovedAgain() throws {
@@ -342,7 +344,9 @@ private final class FakeWait {
         )
     }
 
-    var messages: [String] { logs.map(\.message) }
+    var messages: [String] {
+        logs.map(\.message)
+    }
 }
 
 struct waitUntilNotRunningTests {
@@ -369,7 +373,7 @@ struct waitUntilNotRunningTests {
         #expect(wait.messages[1].contains("waited 40s"))
     }
 
-    // This used to be four lines every ten seconds, for as long as it took
+    /// This used to be four lines every ten seconds, for as long as it took
     @Test func aVeryLongWaitStillGivesAShortLog() {
         // ten hours: 3,600 checks, ten seconds apart
         let wait = FakeWait(pids: Array(repeating: Int32(4242), count: 3600))
@@ -438,4 +442,3 @@ struct waitUntilNotRunningTests {
         #expect(wait.messages.count == 2)
     }
 }
-
