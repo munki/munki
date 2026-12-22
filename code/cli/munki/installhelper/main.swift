@@ -36,10 +36,12 @@ private func log(_ message: String) {
     munkiLog(message, logFile: LOGFILENAME)
 }
 
-/// Wrapper for our calls to launchctl so we can get more output if there's an error
-private func launchctl(_ args: String...) -> CLIResults {
+/// Wrapper for our calls to launchctl so we can get more output if there's an error.
+/// If failing is a normal outcome of a call, pass `failureIsExpected: true` so it isn't logged
+/// as an error.
+private func launchctl(_ args: String..., failureIsExpected: Bool = false) -> CLIResults {
     let result = runCLI("/bin/launchctl", arguments: args)
-    if result.exitcode != 0 {
+    if result.exitcode != 0, !failureIsExpected {
         log("    Called /bin/launchctl \(args.joined(separator: " "))")
         log("    ERROR: launchctl exitcode \(result.exitcode): \(result.error)")
     }
@@ -48,8 +50,8 @@ private func launchctl(_ args: String...) -> CLIResults {
 
 /// Returns a list of labels for active loginwindow agents
 func getMunkiLoginWindowLaunchdLabels() -> [String] {
-    let results = launchctl("print", "loginwindow/")
-    // we get an error if we're not at the loginwindow
+    let results = launchctl("print", "loginwindow/", failureIsExpected: true)
+    // we get an error if we're not at the loginwindow, and that's expected
     if results.exitcode != 0 {
         return []
     }
@@ -107,7 +109,8 @@ func createInstallHelperLaunchDaemon(_ group: String) -> Bool {
 
     // Check to see if launch_daemon_name is already loaded, and stop if so
     if launchdLabels.contains(label) {
-        // Stop the launch daemon
+        // Try to stop the launch daemon. Ignore any error, since there's nothing
+        // we can do about it
         _ = launchctl("bootout", "system/\(label)")
     }
 
@@ -130,7 +133,7 @@ func createInstallHelperLaunchDaemon(_ group: String) -> Bool {
     // load the job
     let result = launchctl("bootstrap", "system", launchDaemonPath)
     if result.exitcode != 0 {
-        log("ERROR: launchctl bootstrap error for \(label): \(result.exitcode): \(result.error)")
+        // (the launchctl wrapper has already logged the call and the error)
         printStderr("ERROR: launchctl bootstrap error for \(label): \(result.exitcode): \(result.error)")
         return false
     }
