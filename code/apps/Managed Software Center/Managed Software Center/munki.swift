@@ -484,13 +484,13 @@ func thereAreUpdatesToBeForcedSoon(hours: Int = 72) -> Bool {
 func earliestForceInstallDate(_ installinfo: [PlistDict]? = nil) -> Date? {
     // Check installable packages for force_install_after_dates
     // Returns None or earliest force_install_after_date converted to local time
-    var installinfo = installinfo
     var earliest_date: Date?
-    if installinfo == nil {
-        let managed_installs = cachedInstallInfo()["managed_installs"] as? [PlistDict] ?? [PlistDict]()
-        installinfo = managed_installs + getAppleUpdates()
+    let managedInstalls: [PlistDict] = if let installinfo {
+        installinfo
+    } else {
+        cachedInstallInfo()["managed_installs"] as? [PlistDict] ?? [PlistDict]()
     }
-    for install in installinfo! {
+    for install in managedInstalls {
         if var this_force_install_date = install["force_install_after_date"] as? Date {
             this_force_install_date = discardTimeZoneFromDate(this_force_install_date)
             if earliest_date == nil || this_force_install_date < earliest_date! {
