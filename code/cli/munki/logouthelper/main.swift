@@ -23,7 +23,6 @@
 import AppKit
 import Foundation
 
-private let MANDATORY_NOTIFICATIONS = [60, 30, 10, 5]
 private let PROCESS_ID = "com.googlecode.munki.logouthelper"
 private let LOGINWINDOW_PATH = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
 
@@ -108,10 +107,6 @@ func main() -> Int32 {
     var logoutTimeOverride: Date?
     var logoutTime = Date.distantFuture
 
-    // minimum notification of 60 minutes + 30 seconds
-    let minimumNotificationMinutes = Double(MANDATORY_NOTIFICATIONS.max() ?? 60)
-    let minimumNotificationsLogoutTime = Date().addingTimeInterval(60 * minimumNotificationMinutes + 30)
-
     while true {
         if currentGUIUsers().isEmpty {
             // no-one is logged in, so bail
@@ -149,17 +144,13 @@ func main() -> Int32 {
             }
         }
 
-        // always give at least MANDATORY_NOTIFICATIONS warnings
-        if logoutTime < minimumNotificationsLogoutTime {
-            for notification in MANDATORY_NOTIFICATIONS {
-                if !sentNotifications.contains(notification) {
-                    log("\(notification) minute notification not sent.")
-                    logoutTime = Date().addingTimeInterval(60 * TimeInterval(notification) + 30)
-                    log("reset logout time to \(logoutTime)")
-                    logoutTimeOverride = logoutTime
-                    break
-                }
-            }
+        // always give at least MANDATORY_NOTIFICATIONS warnings, even if it means moving the
+        // logout later: at the start, or after a sleep (when no warnings could be posted)
+        if let laterLogoutTime = logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime, sent: sentNotifications) {
+            log("mandatory notifications not sent, moving logout time later")
+            logoutTime = laterLogoutTime
+            log("reset logout time to \(logoutTime)")
+            logoutTimeOverride = logoutTime
         }
 
         // do we need to notify?

@@ -71,3 +71,86 @@ struct logoutWarningTests {
         #expect(logoutWarningDue(minutesUntilLogout: 30, sent: [], thresholds: [10, 20]) == nil)
     }
 }
+
+struct mandatoryLogoutWarningTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func logoutTime(minutesAway: Double) -> Date {
+        return now.addingTimeInterval(minutesAway * 60)
+    }
+
+    @Test func nothingIsMovedWhenTheDeadlineIsFarOff() {
+        #expect(logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 120), now: now, sent: []) == nil)
+        #expect(logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 61), now: now, sent: []) == nil)
+    }
+
+    @Test func nothingIsMovedWhenAllMandatoryWarningsWereSent() {
+        #expect(logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: -5), now: now, sent: MANDATORY_NOTIFICATIONS) == nil)
+    }
+
+    @Test func aLateStartGetsTheFullHour() {
+        let result = logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 20), now: now, sent: [])
+        #expect(result == now.addingTimeInterval(60 * 60 + 30))
+    }
+
+    @Test func sleepingPastTheDeadlineGivesTheMissedWarnings() {
+        // 60 was sent before the Mac slept; it woke after the deadline
+        let result = logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: -20), now: now, sent: [60])
+        #expect(result == now.addingTimeInterval(30 * 60 + 30))
+    }
+
+    @Test func sleepingThroughOneWarningGivesThatWarning() {
+        // 60 and 30 were sent; the Mac slept through 10's time and woke 7 minutes out
+        let result = logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 7), now: now, sent: [60, 30])
+        #expect(result == now.addingTimeInterval(10 * 60 + 30))
+    }
+
+    @Test func aWarningDueNowOrAMinuteLateIsNotMissed() {
+        #expect(logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 60.5), now: now, sent: []) == nil)
+        #expect(logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 59.5), now: now, sent: []) == nil)
+        #expect(logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime(minutesAway: 58.5), now: now, sent: []) != nil)
+    }
+
+    @Test func warningsThatRunNormallyAreNeverMoved() {
+        // checks 65 seconds apart, from 3 hours out
+        let deadline = now.addingTimeInterval(3 * 3600)
+        var clock = now
+        var sent = [Int]()
+        while clock < deadline {
+            #expect(logoutTimeGivingMandatoryWarnings(logoutTime: deadline, now: clock, sent: sent) == nil)
+            let minutes = Int(deadline.timeIntervalSince(clock) / 60)
+            if let warning = logoutWarningDue(minutesUntilLogout: minutes, sent: sent) {
+                sent.append(warning)
+            }
+            clock = clock.addingTimeInterval(65)
+        }
+        // (all but the 240 minute warning, as there were only 180 minutes to go at the start)
+        #expect(sent.sorted() == NOTIFICATION_MINS.filter { $0 <= 180 }.sorted())
+    }
+
+    @Test func aSleepGivesTheUserTheRemainingWarnings() {
+        // a deadline 2 hours out; the Mac sleeps from 70 minutes out until 3 minutes after the deadline
+        var deadline = now.addingTimeInterval(2 * 3600)
+        var clock = now
+        var sent = [Int]()
+        var woke = false
+        while clock < now.addingTimeInterval(5 * 3600) {
+            if !woke, deadline.timeIntervalSince(clock) < 70 * 60 {
+                clock = deadline.addingTimeInterval(3 * 60)
+                woke = true
+            }
+            if let later = logoutTimeGivingMandatoryWarnings(logoutTime: deadline, now: clock, sent: sent) {
+                deadline = later
+            }
+            let minutes = Int(deadline.timeIntervalSince(clock) / 60)
+            if let warning = logoutWarningDue(minutesUntilLogout: minutes, sent: sent) {
+                sent.append(warning)
+            }
+            if minutes < 1 { break }
+            clock = clock.addingTimeInterval(65)
+        }
+        // it woke after the deadline, having missed every warning from 60 minutes on
+        #expect(Set(MANDATORY_NOTIFICATIONS).isSubset(of: Set(sent)))
+        #expect(deadline > clock.addingTimeInterval(-120))
+    }
+}
