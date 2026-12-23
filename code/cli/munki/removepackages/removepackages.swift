@@ -71,6 +71,13 @@ struct RemovePackages: AsyncParsableCommand {
         DisplayOptions.munkistatusoutput = munkiStatusOutput
         DisplayOptions.verbose = verbose + 1
 
+        // tell MunkiStatus what we're doing (not for a dry run, which removes nothing)
+        let usingMunkiStatus = munkiStatusOutput && !listFiles
+        if usingMunkiStatus {
+            munkiStatusMessage(pkgids.count == 1 ? "Removing 1 package..." : "Removing \(pkgids.count) packages...")
+            munkiStatusDetail("")
+        }
+
         let returnCode = await removePackages(
             pkgids,
             forceDeleteBundles: forceDeleteBundles,
@@ -79,6 +86,9 @@ struct RemovePackages: AsyncParsableCommand {
             noRemoveReceipts: noRemoveReceipts,
             noUpdateApplePkgDB: noUpdateApplePkgDB
         )
+        if usingMunkiStatus {
+            munkiStatusQuit()
+        }
         if returnCode != 0 {
             throw ExitCode(Int32(returnCode))
         }
