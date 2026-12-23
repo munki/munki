@@ -509,3 +509,78 @@ struct repocleanResultTests {
         #expect(!repo.exists("pkgs/Foo-1.0.dmg"))
     }
 }
+
+struct repocleanManifestPinTests {
+    private func cleaner(_ repo: ScratchRepo) -> RepoCleaner {
+        return RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+    }
+
+    private func conditional(_ inner: PlistDict) -> PlistDict {
+        return ["condition": "TRUEPREDICATE"].merging(inner) { _, new in new }
+    }
+
+    /// Foo 1.0, 2.0 and 3.0 with installers, and one manifest, where only 3.0 is among the newest `keep` (1).
+    /// Returns whether Foo 1.0 survived cleaning, and 2.0 too.
+    private func clean(withManifest manifest: PlistDict) async throws -> (oneSurvived: Bool, twoSurvived: Bool) {
+        let repo = try ScratchRepo()
+        for version in ["1.0", "2.0", "3.0"] {
+            try repo.addFoo(version)
+        }
+        try plistToData(manifest).write(to: URL(fileURLWithPath: repo.root + "/manifests/site_default"))
+        let c = cleaner(repo)
+        #expect(await c.clean())
+        return (repo.exists("pkgsinfo/Foo-1.0.plist") && repo.exists("pkgs/Foo-1.0.dmg"),
+                repo.exists("pkgsinfo/Foo-2.0.plist") && repo.exists("pkgs/Foo-2.0.dmg"))
+    }
+
+    @Test func withoutAPinTheOldVersionsAreDeleted() async throws {
+        let result = try await clean(withManifest: ["managed_installs": ["Foo"]])
+        #expect(!result.oneSurvived && !result.twoSurvived)
+    }
+
+    @Test func aPinInTheManifestKeepsThatVersion() async throws {
+        let result = try await clean(withManifest: ["managed_installs": ["Foo", "Foo-1.0"]])
+        #expect(result.oneSurvived)
+        #expect(!result.twoSurvived)
+    }
+
+    @Test func aPinInAConditionalItemKeepsThatVersion() async throws {
+        let manifest: PlistDict = ["managed_installs": ["Foo"], "conditional_items": [conditional(["managed_installs": ["Foo-1.0"]])]]
+        #expect(try await clean(withManifest: manifest).oneSurvived)
+    }
+
+    @Test func aPinInANestedConditionalItemKeepsThatVersion() async throws {
+        let inner = conditional(["optional_installs": ["Foo-1.0"]])
+        let outer = conditional(["conditional_items": [inner]])
+        let manifest: PlistDict = ["managed_installs": ["Foo"], "conditional_items": [outer]]
+        let result = try await clean(withManifest: manifest)
+        #expect(result.oneSurvived)
+        #expect(!result.twoSurvived)
+    }
+
+    @Test func aPinInADeeplyNestedConditionalItemKeepsThatVersion() async throws {
+        var item = conditional(["managed_uninstalls": ["Foo-1.0"]])
+        for _ in 0 ..< 5 {
+            item = conditional(["conditional_items": [item]])
+        }
+        let manifest: PlistDict = ["managed_installs": ["Foo"], "conditional_items": [item]]
+        #expect(try await clean(withManifest: manifest).oneSurvived)
+    }
+
+    @Test func pinsUnderEveryKeyTheClientReadsAreRespected() async throws {
+        for key in ["managed_installs", "managed_uninstalls", "managed_updates", "optional_installs",
+                    "optional_uninstalls", "default_installs", "featured_items"]
+        {
+            // (not a dictionary literal with both, as the key can be managed_installs)
+            var manifest: PlistDict = ["managed_installs": ["Foo"]]
+            manifest[key] = (manifest[key] as? [String] ?? []) + ["Foo-1.0"]
+            #expect(try await clean(withManifest: manifest).oneSurvived, "\(key)")
+        }
+    }
+
+    @Test func conditionalItemsThatAreNotDictionariesAreIgnored() async throws {
+        let manifest: PlistDict = ["managed_installs": ["Foo"], "conditional_items": ["junk", 5]]
+        let result = try await clean(withManifest: manifest)
+        #expect(!result.oneSurvived)
+    }
+}

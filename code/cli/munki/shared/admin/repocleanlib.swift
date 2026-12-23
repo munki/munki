@@ -187,27 +187,31 @@ class RepoCleaner {
                 errors.append("Unexpected error for \(manifestName): \(error.localizedDescription)")
                 continue
             }
-            for key in ["managed_installs", "managed_uninstalls", "managed_updates", "optional_installs", "optional_uninstalls"] {
-                for item in manifest[key] as? [String] ?? [] {
-                    let (itemName, itemVers) = nameAndVersion(item, onlySplitOnHyphens: true)
-                    manifestItems.insert(itemName)
-                    if !itemVers.isEmpty {
-                        manifestItemsWithVersions.insert(ItemWithVersion(name: itemName, version: itemVers))
-                    }
+            noteItems(inManifest: manifest)
+        }
+    }
+
+    /// The manifest keys that list items, the same ones the client reads
+    static let manifestItemKeys = [
+        "managed_installs", "managed_uninstalls", "managed_updates",
+        "optional_installs", "optional_uninstalls", "default_installs", "featured_items",
+    ]
+
+    /// Notes the items a manifest, or an embedded conditional item, refers to, and then those in
+    /// its conditional_items, which the client handles to any depth.
+    /// (included_manifests are other manifest files, which we look at anyway.)
+    func noteItems(inManifest manifest: PlistDict) {
+        for key in Self.manifestItemKeys {
+            for item in manifest[key] as? [String] ?? [] {
+                let (itemName, itemVers) = nameAndVersion(item, onlySplitOnHyphens: true)
+                manifestItems.insert(itemName)
+                if !itemVers.isEmpty {
+                    manifestItemsWithVersions.insert(ItemWithVersion(name: itemName, version: itemVers))
                 }
             }
-            // next check conditional_items within the manifest
-            for conditionalItem in manifest["conditional_items"] as? [PlistDict] ?? [] {
-                for key in ["managed_installs", "managed_uninstalls", "managed_updates", "optional_installs", "optional_uninstalls"] {
-                    for item in conditionalItem[key] as? [String] ?? [] {
-                        let (itemName, itemVers) = nameAndVersion(item, onlySplitOnHyphens: true)
-                        manifestItems.insert(itemName)
-                        if !itemVers.isEmpty {
-                            manifestItemsWithVersions.insert(ItemWithVersion(name: itemName, version: itemVers))
-                        }
-                    }
-                }
-            }
+        }
+        for conditionalItem in manifest["conditional_items"] as? [PlistDict] ?? [] {
+            noteItems(inManifest: conditionalItem)
         }
     }
 
