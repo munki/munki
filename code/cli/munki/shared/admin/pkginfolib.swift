@@ -494,6 +494,15 @@ func fileContents(_ path: String) throws -> String {
     }
 }
 
+/// Returns the minimum Munki version a pkginfo should require, given the one it requires now (if any)
+/// and the oldest version that can use what's in it: the current one unless that is older.
+func minimumMunkiVersion(atLeast required: String, current: String?) -> String {
+    guard let current, MunkiVersion(current) >= MunkiVersion(required) else {
+        return required
+    }
+    return current
+}
+
 /// Return a pkginfo dictionary for installeritem
 func makepkginfo(_ filepath: String?,
                  options: PkginfoOptions) throws -> PlistDict
@@ -549,10 +558,10 @@ func makepkginfo(_ filepath: String?,
         if let uninstalleritem = options.pkg.uninstalleritem {
             pkginfo["uninstallable"] = true
             pkginfo["uninstall_method"] = "uninstall_package"
-            let minMunkiVers = pkginfo["minimum_munki_version"] as? String ?? "0"
-            if MunkiVersion(minMunkiVers) > MunkiVersion("6.2") {
-                pkginfo["minimum_munki_version"] = "6.2"
-            }
+            // uninstall_package is new in Munki 6.2, so older clients can't use this pkginfo
+            pkginfo["minimum_munki_version"] = minimumMunkiVersion(
+                atLeast: "6.2", current: pkginfo["minimum_munki_version"] as? String
+            )
             if !FileManager.default.fileExists(atPath: uninstalleritem) {
                 throw MunkiError("No uninstaller item at \(uninstalleritem)")
             }

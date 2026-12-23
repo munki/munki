@@ -142,3 +142,84 @@ struct writableDiskImageTests {
         #expect(pkginfo["installer_item_hash"] == nil)
     }
 }
+
+struct minimumMunkiVersionTests {
+    @Test func noCurrentVersionMeansTheRequiredOne() {
+        #expect(minimumMunkiVersion(atLeast: "6.2", current: nil) == "6.2")
+    }
+
+    @Test func anOlderCurrentVersionIsRaised() {
+        for current in ["0", "2.2", "6.0", "6.1.9", "5.9.9.9"] {
+            #expect(minimumMunkiVersion(atLeast: "6.2", current: current) == "6.2", "\(current)")
+        }
+    }
+
+    @Test func aNewerOrEqualCurrentVersionIsKept() {
+        for current in ["6.2", "6.2.0", "6.3", "7.0", "7.0.1"] {
+            #expect(minimumMunkiVersion(atLeast: "6.2", current: current) == current, "\(current)")
+        }
+    }
+
+    @Test func versionsAreComparedAsNumbersNotAsText() {
+        // "10.0" sorts before "6.2" as text
+        #expect(minimumMunkiVersion(atLeast: "6.2", current: "10.0") == "10.0")
+        #expect(minimumMunkiVersion(atLeast: "6.2", current: "6.10") == "6.10")
+    }
+}
+
+struct uninstallerPackageTests {
+    private func options(_ pkgArguments: [String], other: [String] = []) throws -> PkginfoOptions {
+        return try PkginfoOptions(
+            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse(pkgArguments),
+            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse(other),
+            hidden: .parse([])
+        )
+    }
+
+    /// Makes a disk image with an application on it, and a stand-in uninstaller item, in a scratch directory
+    private func makeItems() throws -> (installer: String, uninstaller: String, scratch: String) {
+        let scratch = NSTemporaryDirectory() + "pkginfo-uninstall-" + UUID().uuidString
+        let appContents = scratch + "/source/Foo.app/Contents"
+        try FileManager.default.createDirectory(atPath: appContents, withIntermediateDirectories: true)
+        let info: PlistDict = [
+            "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+        ]
+        try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
+        let installer = scratch + "/Foo.dmg"
+        let result = runCLI("/usr/bin/hdiutil", arguments: [
+            "create", "-srcfolder", scratch + "/source", "-format", "UDZO", "-volname", "FooVol", "-ov", installer,
+        ])
+        guard result.exitcode == 0 else {
+            throw MunkiError("hdiutil create failed: \(result.error)")
+        }
+        let uninstaller = scratch + "/Uninstall-Foo.pkg"
+        try Data("pretend uninstaller".utf8).write(to: URL(fileURLWithPath: uninstaller))
+        return (installer, uninstaller, scratch)
+    }
+
+    @Test func anUninstallerPackageRequiresMunki62() throws {
+        let (installer, uninstaller, scratch) = try makeItems()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(installer, options: options(["--uninstallerpkg", uninstaller]))
+        #expect(pkginfo["uninstall_method"] as? String == "uninstall_package")
+        #expect(pkginfo["minimum_munki_version"] as? String == "6.2")
+        #expect(pkginfo["uninstaller_item_location"] as? String == "Uninstall-Foo.pkg")
+    }
+
+    @Test func withoutAnUninstallerPackageNoMinimumVersionIsSet() throws {
+        let (installer, _, scratch) = try makeItems()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(installer, options: options([]))
+        #expect(pkginfo["minimum_munki_version"] == nil)
+    }
+
+    @Test func aHigherMinimumVersionGivenOnTheCommandLineIsKept() throws {
+        let (installer, uninstaller, scratch) = try makeItems()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(
+            installer, options: options(["--uninstallerpkg", uninstaller], other: ["--minimum-munki-version", "7.0"])
+        )
+        #expect(pkginfo["minimum_munki_version"] as? String == "7.0")
+    }
+}
