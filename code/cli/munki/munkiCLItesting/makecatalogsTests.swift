@@ -20,7 +20,7 @@ import Foundation
 import Testing
 
 /// A repo in a temporary directory, which can be told to fail writing particular identifiers
-private final class ScratchRepo: Repo {
+final class ScratchRepo: Repo {
     let root: String
     var failPuts = Set<String>()
     var failListing = Set<String>()
@@ -35,7 +35,7 @@ private final class ScratchRepo: Repo {
     init() throws {
         root = NSTemporaryDirectory() + "makecatalogs-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-        for kind in ["pkgsinfo", "pkgs", "catalogs", "icons"] {
+        for kind in ["pkgsinfo", "pkgs", "catalogs", "icons", "manifests"] {
             try FileManager.default.createDirectory(atPath: root + "/" + kind, withIntermediateDirectories: true)
         }
     }
