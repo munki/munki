@@ -89,6 +89,10 @@ struct PkgPathSet {
     func contains(_ path: String) -> Bool {
         return keys.contains(path.lowercased())
     }
+
+    mutating func formUnion(_ other: PkgPathSet) {
+        keys.formUnion(other.keys)
+    }
 }
 
 struct RepoCleanOptions {
@@ -125,10 +129,21 @@ class RepoCleaner {
     var pkginfoCount = 0
     var itemsToDelete = [PlistDict]()
     var pkgsToKeep = PkgPathSet()
+    /// Set for the analysis done just before deleting, which must not print the whole report again
+    var quiet = false
+    /// For tests: called just before the repo is analyzed again, to change it in the meantime
+    var beforeReverify: (() async -> Void)?
 
     init(repo: Repo, options: RepoCleanOptions) {
         self.repo = repo
         self.options = options
+    }
+
+    /// Prints, unless we're being quiet
+    private func say(_ items: Any..., terminator: String = "\n") {
+        if !quiet {
+            print(items.map { "\($0)" }.joined(separator: " "), terminator: terminator)
+        }
     }
 
     /// Returns count the number of installer and uninstaller pkgs we will
@@ -167,7 +182,7 @@ class RepoCleaner {
     /// Examine all manifests and populate our sets of manifestItems and
     /// manifestItemsWithVersions
     func analyzeManifests() async {
-        print("Analyzing manifest files...")
+        say("Analyzing manifest files...")
         // look through all manifests for "Foo-1.0" style items
         // we need to note these so the specific referenced version is not
         // deleted
@@ -217,7 +232,7 @@ class RepoCleaner {
 
     /// Examines all pkginfo files and populates pkginfoDB, requiredItems and pkginfoCount
     func analyzePkgsinfo() async {
-        print("Analyzing pkginfo files...")
+        say("Analyzing pkginfo files...")
         var pkgsinfoList = [String]()
         do {
             pkgsinfoList = try await repo.list("pkgsinfo")
@@ -371,7 +386,7 @@ class RepoCleaner {
 
     /// Finds installer items that are not referred to by any pkginfo file
     func findOrphanedPkgs() async {
-        print("Analyzing installer items...")
+        say("Analyzing installer items...")
         var pkgsList = [String]()
         do {
             pkgsList = try await repo.list("pkgs")
@@ -405,11 +420,11 @@ class RepoCleaner {
                 continue
             }
             if printThis {
-                print(key)
+                say(key)
                 if !manifestItems.contains(itemName) {
-                    print("[not in any manifests]")
+                    say("[not in any manifests]")
                 }
-                print("versions:")
+                say("versions:")
             }
             // sort dbItemKeys so latest is first
             dbItemKeys.sort {
@@ -479,44 +494,44 @@ class RepoCleaner {
                     lineInfo = "(\(resourceIdentifier)) \(lineInfo)"
                 }
                 if printThis {
-                    print("    ", version, lineInfo)
+                    say("    ", version, lineInfo)
                     if itemList.count > 1 {
                         for item in itemList {
                             let resourceIdentifier = item["resource_identifier"] as? String ?? "UNKNOWN IDENTIFIER"
-                            print("    ", String(repeating: " ", count: version.count), terminator: " ")
-                            print("(\(resourceIdentifier))")
+                            say("    ", String(repeating: " ", count: version.count), terminator: " ")
+                            say("(\(resourceIdentifier))")
                         }
                     }
                 }
             }
             if printThis {
-                print()
+                say()
             }
         }
         if !orphanedPkgs.isEmpty {
-            print("The following pkgs are not referred to by any pkginfo item:")
+            say("The following pkgs are not referred to by any pkginfo item:")
             for pkg in orphanedPkgs {
-                print("\t\(pkg)")
+                say("\t\(pkg)")
             }
         }
         /* if printThis {
              print()
          } */
 
-        print("Total pkginfo items:     \(pkginfoCount)")
-        print("Item variants:           \(Array(pkginfoDB.keys).count)")
+        say("Total pkginfo items:     \(pkginfoCount)")
+        say("Item variants:           \(Array(pkginfoDB.keys).count)")
         /* for variant in Array(pkginfoDB.keys).sorted() {
              print(variant)
          } */
-        print("pkginfo items to delete: \(itemsToDelete.count)")
+        say("pkginfo items to delete: \(itemsToDelete.count)")
         let (pkgCount, pkginfoSize, pkgSize) = getItemsToDeleteStats()
-        print("pkgs to delete:          \(pkgCount)")
-        print("pkginfo space savings:   \(pkginfoSize)")
-        print("pkg space savings:       \(pkgSize)")
+        say("pkgs to delete:          \(pkgCount)")
+        say("pkginfo space savings:   \(pkginfoSize)")
+        say("pkg space savings:       \(pkgSize)")
         if !orphanedPkgs.isEmpty {
-            print("                         (Unknown additional pkg space savings from \(orphanedPkgs.count) orphaned pkgs)")
+            say("                         (Unknown additional pkg space savings from \(orphanedPkgs.count) orphaned pkgs)")
         }
-        if !errors.isEmpty {
+        if !errors.isEmpty, !quiet {
             printStderr("\nErrors encountered when processing repo:\n")
             for error in errors {
                 printStderr(error)
@@ -655,6 +670,97 @@ class RepoCleaner {
         return nil
     }
 
+    /// What the second look at the repo, just before deleting, found
+    enum ReverifyResult {
+        /// there's a problem, and nothing should be deleted
+        case refused
+        /// everything we meant to delete is now protected or gone
+        case nothingLeft
+        /// there is still something to delete (itemsToDelete, orphanedPkgs and pkgsToKeep are updated)
+        case readyToDelete
+    }
+
+    /// The repo can change after we analyze it (an admin edits a manifest while we wait for an answer to
+    /// the confirmation prompt, a package is imported while we work), so before deleting anything the
+    /// repo is analyzed again. We only delete what both analyses agree on, so anything that has become
+    /// protected in the meantime is kept, and anything that has become deletable is left alone, as the
+    /// person never saw it. A problem found this time means nothing is deleted.
+    func reverifyBeforeDeleting() async -> ReverifyResult {
+        if let beforeReverify {
+            await beforeReverify()
+        }
+        print("Checking the repo again before deleting anything...")
+        let fresh = RepoCleaner(repo: repo, options: options)
+        fresh.quiet = true
+        await fresh.analyzeManifests()
+        await fresh.analyzePkgsinfo()
+        await fresh.findOrphanedPkgs()
+        fresh.checkListings()
+        fresh.findCleanupItems()
+        if !fresh.errors.isEmpty {
+            printStderr("\nErrors encountered when checking the repo again:\n")
+            for error in fresh.errors {
+                printStderr(error)
+            }
+        }
+        for warning in fresh.warnings {
+            printStderr("WARNING: \(warning)")
+        }
+        if let reason = fresh.reasonNotToDelete() {
+            printStderr("\n" + reason)
+            return .refused
+        }
+
+        // the items both analyses want to delete (with the up to date information about them)
+        var freshItems = [String: PlistDict]()
+        for item in fresh.itemsToDelete {
+            if let identifier = item["resource_identifier"] as? String {
+                freshItems[identifier] = item
+            }
+        }
+        var stillToDelete = [PlistDict]()
+        var stillToDeleteIdentifiers = Set<String>()
+        for item in itemsToDelete {
+            if let identifier = item["resource_identifier"] as? String,
+               let freshItem = freshItems[identifier]
+            {
+                stillToDelete.append(freshItem)
+                stillToDeleteIdentifiers.insert(identifier)
+            }
+        }
+        // pkginfo items that are in the repo now and won't be deleted still need their installers
+        var keep = pkgsToKeep
+        keep.formUnion(fresh.pkgsToKeep)
+        for item in fresh.itemsToDelete {
+            if let identifier = item["resource_identifier"] as? String,
+               !stillToDeleteIdentifiers.contains(identifier)
+            {
+                for key in ["pkg_path", "uninstallpkg_path"] {
+                    if let pkgPath = item[key] as? String, !pkgPath.isEmpty {
+                        keep.insert(pkgPath)
+                    }
+                }
+            }
+        }
+        let freshOrphans = Set(fresh.orphanedPkgs)
+        let stillOrphaned = orphanedPkgs.filter { freshOrphans.contains($0) }
+
+        let keptItemCount = itemsToDelete.count - stillToDelete.count
+        let keptOrphanCount = orphanedPkgs.count - stillOrphaned.count
+        if keptItemCount > 0 || keptOrphanCount > 0 {
+            print("The repo changed while we were working: \(keptItemCount) pkginfo item(s) and " +
+                "\(keptOrphanCount) orphaned pkg(s) are no longer to be deleted, and will be kept.")
+        }
+        itemsToDelete = stillToDelete
+        orphanedPkgs = stillOrphaned
+        pkgsToKeep = keep
+        if itemsToDelete.isEmpty, orphanedPkgs.isEmpty {
+            print("There is nothing left to delete.")
+            return .nothingLeft
+        }
+        return .readyToDelete
+    }
+
     ///  Clean our repo!
     /// Returns true if everything went well: no problems analyzing the repo, nothing we refused to
     /// delete, and no problems deleting items or rebuilding the catalogs afterward.
@@ -680,24 +786,30 @@ class RepoCleaner {
                 return false
             }
             print()
+            var confirmed = false
             if !options.auto {
                 print("Delete pkginfo and pkg items marked as [to be DELETED]? WARNING: This action cannot be undone. [y/N] ", terminator: "")
                 let answer = readLine() ?? ""
                 if answer.lowercased().hasPrefix("y") {
                     print("Are you sure? This action cannot be undone. [y/N] ", terminator: "")
                     let answer = readLine() ?? ""
-                    if answer.lowercased().hasPrefix("y") {
-                        await deleteItems()
-                        if await !makeCatalogs() {
-                            succeeded = false
-                        }
-                    }
+                    confirmed = answer.lowercased().hasPrefix("y")
                 }
             } else {
                 print("Auto mode selected, deleting pkginfo and pkg items marked as [to be DELETED]")
-                await deleteItems()
-                if await !makeCatalogs() {
-                    succeeded = false
+                confirmed = true
+            }
+            if confirmed {
+                switch await reverifyBeforeDeleting() {
+                case .refused:
+                    return false
+                case .nothingLeft:
+                    break
+                case .readyToDelete:
+                    await deleteItems()
+                    if !(await makeCatalogs()) {
+                        succeeded = false
+                    }
                 }
             }
         }
