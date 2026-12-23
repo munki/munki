@@ -384,10 +384,29 @@ func createPkgInfoFromDmg(_ dmgpath: String,
     guard !mountpoint.isEmpty else {
         throw MunkiError("No mountpoint for \(dmgpath)")
     }
+    // eject the dmg when we're done, even if we're leaving because of an error
+    defer {
+        if !wasAlreadyMounted {
+            do {
+                try unmountdmg(mountpoint)
+            } catch {
+                printStderr(error.localizedDescription)
+            }
+        }
+    }
     if let pkgname = options.pkg.pkgname {
         // a package was specified
         let pkgpath = (mountpoint as NSString).appendingPathComponent(pkgname)
+        if !hasValidPackageExt(pkgname) {
+            throw MunkiError("\(pkgname) is not a package: its name must end in .pkg or .mpkg")
+        }
+        if !FileManager.default.fileExists(atPath: pkgpath) {
+            throw MunkiError("There is no package named \(pkgname) on \(dmgpath)")
+        }
         info = try createPkgInfoFromPkg(pkgpath, options: options)
+        if info.isEmpty {
+            throw MunkiError("\(pkgname) on \(dmgpath) doesn't appear to be a valid installer item.")
+        }
         info["package_path"] = pkgname
     } else if options.dmg.item == nil {
         // look for first package at the root of the mounted dmg
@@ -403,10 +422,12 @@ func createPkgInfoFromDmg(_ dmgpath: String,
     }
     if info.isEmpty {
         // maybe this is a drag-n-drop disk image
-        if let dragNDropInfo = try? createPkgInfoForDragNDrop(
-            mountpoint, options: options
-        ) {
-            info = dragNDropInfo
+        do {
+            info = try createPkgInfoForDragNDrop(mountpoint, options: options)
+        } catch {
+            // say why, as that's the most useful thing we know
+            let reason = (error as? MunkiError)?.description ?? error.localizedDescription
+            throw MunkiError("Could not find a supported installer item in \(dmgpath): \(reason)")
         }
     }
     if !info.isEmpty {
@@ -419,14 +440,6 @@ func createPkgInfoFromDmg(_ dmgpath: String,
             info["installer_item_hash"] = hash
         } else {
             printStderr("WARNING: Could not read \(dmgpath) to get its hash.")
-        }
-    }
-    // eject the dmg
-    if !wasAlreadyMounted {
-        do {
-            try unmountdmg(mountpoint)
-        } catch {
-            printStderr(error.localizedDescription)
         }
     }
     return info

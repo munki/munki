@@ -328,3 +328,102 @@ struct pkgsPathTests {
         #expect(repoPkgPath(root + "/pkgs/apps/Foo.dmg", repoURL: nil) == "apps/Foo.dmg")
     }
 }
+
+struct diskImageProblemsTests {
+    /// Builds a disk image from the files given (path inside the image: contents), and a scratch directory to clean up.
+    /// `packages` are also made into real installer packages with pkgbuild, at those paths.
+    private func makeDiskImage(files: [String: String] = [:], packages: [String] = []) throws -> (image: String, scratch: String) {
+        let scratch = NSTemporaryDirectory() + "pkginfo-dmgproblems-" + UUID().uuidString
+        let source = scratch + "/source"
+        try FileManager.default.createDirectory(atPath: source, withIntermediateDirectories: true)
+        for (path, contents) in files {
+            let full = source + "/" + path
+            try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try Data(contents.utf8).write(to: URL(fileURLWithPath: full))
+        }
+        for package in packages {
+            let full = source + "/" + package
+            try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            let result = runCLI("/usr/bin/pkgbuild", arguments: ["--nopayload", "--identifier", "com.example.test", "--version", "1.0", full])
+            guard result.exitcode == 0 else { throw MunkiError("pkgbuild failed: \(result.error)") }
+        }
+        let image = scratch + "/Test.dmg"
+        let result = runCLI("/usr/bin/hdiutil", arguments: [
+            "create", "-srcfolder", source, "-format", "UDZO", "-volname", "ProblemVol", "-ov", image,
+        ])
+        guard result.exitcode == 0 else { throw MunkiError("hdiutil create failed: \(result.error)") }
+        return (image, scratch)
+    }
+
+    private func options(_ pkgArguments: [String] = []) throws -> PkginfoOptions {
+        return try PkginfoOptions(
+            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse(pkgArguments),
+            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
+            hidden: .parse([])
+        )
+    }
+
+    /// The message of the error makepkginfo() throws, or nil if it doesn't throw
+    private func errorMessage(_ image: String, _ pkgArguments: [String] = []) throws -> String? {
+        do {
+            _ = try makepkginfo(image, options: options(pkgArguments))
+            return nil
+        } catch let error as MunkiError {
+            return error.description
+        }
+    }
+
+    @Test func aPackageNamedOnTheImageIsUsed() throws {
+        let (image, scratch) = try makeDiskImage(packages: ["sub/Foo.pkg"])
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(image, options: options(["--pkgname", "sub/Foo.pkg"]))
+        #expect(pkginfo["package_path"] as? String == "sub/Foo.pkg")
+        #expect(pkginfo["installer_item_hash"] is String)
+        #expect(!diskImageIsMounted(image))
+    }
+
+    @Test func aPackageThatIsNotOnTheImageIsAnErrorAndTheImageIsEjected() throws {
+        let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let message = try errorMessage(image, ["--pkgname", "Missing.pkg"])
+        #expect(message?.contains("There is no package named Missing.pkg") == true)
+        #expect(!diskImageIsMounted(image))
+    }
+
+    @Test func aPkgnameThatIsNotAPackageIsAnErrorNotAnAlmostEmptyPkginfo() throws {
+        let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let message = try errorMessage(image, ["--pkgname", "readme.txt"])
+        #expect(message?.contains("is not a package") == true)
+        #expect(!diskImageIsMounted(image))
+    }
+
+    @Test func aPackageThatCantBeReadEjectsTheImageToo() throws {
+        // "Bad.pkg" is a text file, not a package; reading its metadata fails
+        let (image, scratch) = try makeDiskImage(files: ["Bad.pkg": "not a package"])
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        #expect(try errorMessage(image) != nil)
+        #expect(!diskImageIsMounted(image))
+        #expect(try errorMessage(image, ["--pkgname", "Bad.pkg"]) != nil)
+        #expect(!diskImageIsMounted(image))
+    }
+
+    @Test func anImageWithNothingToInstallSaysWhy() throws {
+        let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let message = try errorMessage(image)
+        #expect(message?.contains("Could not find a supported installer item in") == true)
+        // (and the reason, which used to be thrown away)
+        #expect(message?.contains("No application found on disk image") == true)
+        #expect(!diskImageIsMounted(image))
+    }
+
+    @Test func anImageThatWasAlreadyMountedIsLeftMounted() throws {
+        let (image, scratch) = try makeDiskImage(packages: ["Foo.pkg"])
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let mountpoint = try mountdmg(image)
+        defer { try? unmountdmg(mountpoint) }
+        _ = try makepkginfo(image, options: options())
+        #expect(diskImageIsMounted(image))
+    }
+}
