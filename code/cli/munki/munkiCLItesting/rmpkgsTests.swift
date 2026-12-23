@@ -850,3 +850,48 @@ struct forEachFileListTests {
         #expect(handled == [0, 1, 2])
     }
 }
+
+extension receiptDatabaseTests {
+    @Test func idsThatAreNotInTheDatabaseAreReportedMissing() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        try db.add("com.example.pkgB", files: ["b"])
+        let missing = try pkgIdsMissingFromPkgDB(["com.example.pkgA", "com.example.gone", "com.example.pkgB", "com.example.alsogone"])
+        #expect(missing == ["com.example.gone", "com.example.alsogone"])
+    }
+
+    @Test func nothingIsMissingWhenAllIdsAreInTheDatabase() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try pkgIdsMissingFromPkgDB(["com.example.pkgA"]).isEmpty)
+        #expect(try pkgIdsMissingFromPkgDB([]).isEmpty)
+    }
+
+    @Test func aMissingIdListedTwiceIsReportedOnce() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try pkgIdsMissingFromPkgDB(["com.example.gone", "com.example.pkgA", "com.example.gone"]) == ["com.example.gone"])
+    }
+
+    @Test func idsAreMatchedExactly() throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["a"])
+        #expect(try pkgIdsMissingFromPkgDB(["COM.EXAMPLE.PKGA", "com.example.pkg", "com.example.pkgA "]).count == 3)
+        // and an id that looks like SQL is just a name that isn't there
+        #expect(try pkgIdsMissingFromPkgDB(["x' OR '1'='1"]) == ["x' OR '1'='1"])
+    }
+
+    @Test func aMissingIdIsNotAnErrorWhenAnotherIdIsInTheDatabase() async throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["usr/local/a"])
+        // (a dry run, so nothing is removed)
+        let result = await removePackages(["com.example.pkgA", "com.example.gone"], listFiles: true)
+        #expect(result == 0)
+    }
+
+    @Test func allIdsMissingIsStillAnError() async throws {
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["usr/local/a"])
+        #expect(await removePackages(["com.example.gone"], listFiles: true) == -4)
+    }
+}

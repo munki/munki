@@ -59,11 +59,10 @@ struct RemovePackages: AsyncParsableCommand {
     @Argument
     var pkgids: [String]
 
-    mutating func validate() throws {}
-
     mutating func run() async throws {
-        // make sure we're running as root or via sudo (unless --listfiles is given)
-        if !listFiles, NSUserName() != "root" {
+        // make sure we're running as root or via sudo
+        // (even --listfiles needs it: our receipt database may have to be rebuilt first)
+        if geteuid() != 0 {
             printStderr("ERROR: This tool must be run as the root user or via sudo!")
             throw ExitCode(-1)
         }
