@@ -65,10 +65,13 @@ struct RepoClean: AsyncParsableCommand {
             // with 0 or less, even the newest versions of items that no manifest uses would be deleted
             throw ValidationError("--keep must be at least 1.")
         }
-        // figure out what repo we're working with: we can get a repo URL one of three ways:
+        // figure out what repo we're working with: we can get a repo URL one of two ways:
         //   - as a file path provided at the command line
         //   - as a --repo_url option
-        //   - as a preference stored in the com.googlecode.munki.munkiimport domain
+        // Unlike makecatalogs and the other repo tools, this one does not fall back to the repo_url
+        // preference in the com.googlecode.munki.munkiimport domain. repoclean deletes things, so the
+        // admin must always say explicitly which repo it is to work on, so it can't be run on the
+        // wrong one by accident.
         if !repo_path.isEmpty, !repoURL.isEmpty {
             // user has specified _both_ repo_path and repo_url!
             throw ValidationError("Please specify only one of --repo_url or <repo_path>!")
@@ -80,8 +83,6 @@ struct RepoClean: AsyncParsableCommand {
             }
         } else if !repoURL.isEmpty {
             actualRepoUrl = repoURL
-            /* } else if let pref_repo_url = adminPref("repo_url") as? String {
-             actual_repo_url = pref_repo_url */
         }
 
         if actualRepoUrl.isEmpty {
