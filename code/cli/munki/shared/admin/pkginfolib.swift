@@ -442,19 +442,60 @@ func readFileOrString(_ fileNameOrString: String) throws -> String {
     return try fileContents(fileNameOrString)
 }
 
-/// If path appears to be inside the repo's pkgs directory, return a path relative to the pkgs dir
-/// Otherwise, return the basename
-func repoPkgPath(_ path: String) -> String {
-    let absPath = getAbsolutePath(path)
-    if let repourl = adminPref("repo_url") as? String,
-       let url = URL(string: repourl),
-       url.scheme == "file"
-    {
-        let repoPkgsPath = (url.path as NSString).appendingPathComponent("pkgs")
-        if absPath.hasPrefix(repoPkgsPath) {
-            // return portion of absPath after /pkgs/
-            let pkgsPath = absPath.components(separatedBy: "/").drop(while: { $0 != "pkgs" })
-            return pkgsPath.dropFirst().joined(separator: "/")
+/// Returns the part of `path` below `directory`, or nil if `path` isn't inside it (or is it).
+/// Whole path components are compared, so "/repo/pkgs-old/x" is not inside "/repo/pkgs".
+func pathRelative(_ path: String, toDirectory directory: String) -> String? {
+    let pathComponents = path.split(separator: "/", omittingEmptySubsequences: true)
+    let directoryComponents = directory.split(separator: "/", omittingEmptySubsequences: true)
+    guard pathComponents.count > directoryComponents.count,
+          Array(pathComponents.prefix(directoryComponents.count)) == directoryComponents
+    else {
+        return nil
+    }
+    return pathComponents.dropFirst(directoryComponents.count).joined(separator: "/")
+}
+
+/// Returns the part of `path` below the closest directory named "pkgs" that contains it, or nil
+/// if there isn't one. (The closest, so a repo whose own path has a "pkgs" in it works.)
+func pathBelowNearestPkgsDirectory(_ path: String) -> String? {
+    let components = path.split(separator: "/", omittingEmptySubsequences: true)
+    guard components.count > 1 else { return nil }
+    // the last component is the item itself; look at the directories above it, closest first
+    for index in stride(from: components.count - 2, through: 0, by: -1) where components[index] == "pkgs" {
+        return components.dropFirst(index + 1).joined(separator: "/")
+    }
+    return nil
+}
+
+/// Returns the location to record in a pkginfo for an installer or uninstaller item: the path of the
+/// item below the repo's pkgs directory, or just its name if it isn't in one.
+/// The pkgs directory is the one in the repo given by `repoURL` if that's a file URL; and otherwise
+/// (a repo on a share mounted under /Volumes, a repo that isn't configured, ...) the closest directory
+/// above the item that is named "pkgs". Symlinks in the item's directories are resolved to compare
+/// the paths, but not the item itself, since a symlink in pkgs is where the repo has it.
+func repoPkgPath(_ path: String, repoURL: String? = adminPref("repo_url") as? String) -> String {
+    let standardized = ((path as NSString).isAbsolutePath
+        ? path
+        : (FileManager.default.currentDirectoryPath as NSString).appendingPathComponent(path) as String)
+    let absPath = (standardized as NSString).standardizingPath
+    let resolvedParent = ((absPath as NSString).deletingLastPathComponent as NSString).resolvingSymlinksInPath
+    let resolvedPath = (resolvedParent as NSString).appendingPathComponent((absPath as NSString).lastPathComponent)
+    let itemPaths = [absPath, resolvedPath]
+
+    if let repoURL, let url = URL(string: repoURL), url.scheme == "file" {
+        let pkgsDirectory = (url.path as NSString).appendingPathComponent("pkgs")
+        let directories = [pkgsDirectory, (pkgsDirectory as NSString).resolvingSymlinksInPath]
+        for itemPath in itemPaths {
+            for directory in directories {
+                if let relative = pathRelative(itemPath, toDirectory: directory) {
+                    return relative
+                }
+            }
+        }
+    }
+    for itemPath in itemPaths {
+        if let relative = pathBelowNearestPkgsDirectory(itemPath) {
+            return relative
         }
     }
     return (path as NSString).lastPathComponent

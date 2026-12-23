@@ -223,3 +223,108 @@ struct uninstallerPackageTests {
         #expect(pkginfo["minimum_munki_version"] as? String == "7.0")
     }
 }
+
+struct pkgsPathTests {
+    @Test func pathRelativeToADirectoryUsesWholeComponents() {
+        #expect(pathRelative("/repo/pkgs/apps/Foo.dmg", toDirectory: "/repo/pkgs") == "apps/Foo.dmg")
+        #expect(pathRelative("/repo/pkgs/Foo.dmg", toDirectory: "/repo/pkgs") == "Foo.dmg")
+        #expect(pathRelative("/repo/pkgs-old/Foo.dmg", toDirectory: "/repo/pkgs") == nil)
+        #expect(pathRelative("/repo/other/Foo.dmg", toDirectory: "/repo/pkgs") == nil)
+        #expect(pathRelative("/repo/pkgs", toDirectory: "/repo/pkgs") == nil)
+        #expect(pathRelative("/repo", toDirectory: "/repo/pkgs") == nil)
+    }
+
+    @Test func theNearestPkgsDirectoryAboveTheItemIsUsed() {
+        #expect(pathBelowNearestPkgsDirectory("/Volumes/munki_repo/pkgs/apps/Foo.dmg") == "apps/Foo.dmg")
+        #expect(pathBelowNearestPkgsDirectory("/pkgs/Foo.dmg") == "Foo.dmg")
+        // a repo that is itself somewhere with a "pkgs" in its path
+        #expect(pathBelowNearestPkgsDirectory("/Users/x/pkgs/repo/pkgs/apps/Foo.dmg") == "apps/Foo.dmg")
+        // the item's own name doesn't count as a pkgs directory
+        #expect(pathBelowNearestPkgsDirectory("/repo/apps/pkgs") == nil)
+        #expect(pathBelowNearestPkgsDirectory("/repo/pkgs-old/Foo.dmg") == nil)
+        #expect(pathBelowNearestPkgsDirectory("/Foo.dmg") == nil)
+    }
+
+    // MARK: with real files
+
+    private func makeRepo(_ files: [String]) throws -> String {
+        let root = NSTemporaryDirectory() + "pkgspath-" + UUID().uuidString
+        for file in files {
+            let path = root + "/" + file
+            try FileManager.default.createDirectory(
+                atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+            )
+            try Data("x".utf8).write(to: URL(fileURLWithPath: path))
+        }
+        return root
+    }
+
+    @Test func aFileRepoGivesThePathBelowItsPkgsDirectory() throws {
+        let root = try makeRepo(["pkgs/apps/Foo.dmg", "pkgs/Bar.pkg"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let repoURL = URL(fileURLWithPath: root).absoluteString
+        #expect(repoPkgPath(root + "/pkgs/apps/Foo.dmg", repoURL: repoURL) == "apps/Foo.dmg")
+        #expect(repoPkgPath(root + "/pkgs/Bar.pkg", repoURL: repoURL) == "Bar.pkg")
+    }
+
+    @Test func aRepoOnAShareOrNoRepoStillGetsTheSubdirectory() throws {
+        // this used to give just "Foo.dmg" unless repo_url was a file URL
+        let root = try makeRepo(["pkgs/apps/Foo.dmg"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let item = root + "/pkgs/apps/Foo.dmg"
+        #expect(repoPkgPath(item, repoURL: "smb://server/munki_repo") == "apps/Foo.dmg")
+        #expect(repoPkgPath(item, repoURL: "https://example.com/repo") == "apps/Foo.dmg")
+        #expect(repoPkgPath(item, repoURL: nil) == "apps/Foo.dmg")
+    }
+
+    @Test func aFileOutsideAnyPkgsDirectoryGetsJustItsName() throws {
+        let root = try makeRepo(["downloads/Foo.dmg"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        #expect(repoPkgPath(root + "/downloads/Foo.dmg", repoURL: nil) == "Foo.dmg")
+        #expect(repoPkgPath(root + "/downloads/Foo.dmg", repoURL: URL(fileURLWithPath: root).absoluteString) == "Foo.dmg")
+    }
+
+    @Test func aSiblingDirectoryWhoseNameStartsWithPkgsIsNotThePkgsDirectory() throws {
+        let root = try makeRepo(["pkgs-old/Foo.dmg"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let repoURL = URL(fileURLWithPath: root).absoluteString
+        #expect(repoPkgPath(root + "/pkgs-old/Foo.dmg", repoURL: repoURL) == "Foo.dmg")
+    }
+
+    @Test func aRepoWhoseOwnPathHasAPkgsDirectoryWorks() throws {
+        let base = try makeRepo(["pkgs/repo/pkgs/apps/Foo.dmg"])
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        let root = base + "/pkgs/repo"
+        let item = root + "/pkgs/apps/Foo.dmg"
+        #expect(repoPkgPath(item, repoURL: URL(fileURLWithPath: root).absoluteString) == "apps/Foo.dmg")
+        #expect(repoPkgPath(item, repoURL: nil) == "apps/Foo.dmg")
+    }
+
+    @Test func aSubdirectoryNamedPkgsInsideThePkgsDirectoryIsKeptWhenTheRepoIsKnown() throws {
+        let root = try makeRepo(["pkgs/vendor/pkgs/Foo.dmg"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let item = root + "/pkgs/vendor/pkgs/Foo.dmg"
+        #expect(repoPkgPath(item, repoURL: URL(fileURLWithPath: root).absoluteString) == "vendor/pkgs/Foo.dmg")
+    }
+
+    @Test func aSymlinkedPathToTheRepoStillMatches() throws {
+        let root = try makeRepo(["pkgs/apps/Foo.dmg"])
+        let link = NSTemporaryDirectory() + "pkgspath-link-" + UUID().uuidString
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root)
+        defer {
+            try? FileManager.default.removeItem(atPath: link)
+            try? FileManager.default.removeItem(atPath: root)
+        }
+        // the repo is configured by its real path; the item is reached through the link, and the other way around
+        #expect(repoPkgPath(link + "/pkgs/apps/Foo.dmg", repoURL: URL(fileURLWithPath: root).absoluteString) == "apps/Foo.dmg")
+        #expect(repoPkgPath(root + "/pkgs/apps/Foo.dmg", repoURL: URL(fileURLWithPath: link).absoluteString) == "apps/Foo.dmg")
+    }
+
+    @Test func aSymlinkInPkgsIsRecordedWhereItIsNotWhereItPoints() throws {
+        let root = try makeRepo(["pkgs/apps/placeholder", "elsewhere/Real.dmg"])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createSymbolicLink(atPath: root + "/pkgs/apps/Foo.dmg", withDestinationPath: root + "/elsewhere/Real.dmg")
+        #expect(repoPkgPath(root + "/pkgs/apps/Foo.dmg", repoURL: URL(fileURLWithPath: root).absoluteString) == "apps/Foo.dmg")
+        #expect(repoPkgPath(root + "/pkgs/apps/Foo.dmg", repoURL: nil) == "apps/Foo.dmg")
+    }
+}
