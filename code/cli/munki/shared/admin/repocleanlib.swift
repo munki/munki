@@ -53,6 +53,28 @@ func humanReadable(_ sizeInBytes: Int) -> String {
     return "\(roundedValue)\(suffix)"
 }
 
+/// Returns the form of an installer or uninstaller item location that matches how the repo lists the
+/// item in pkgs (without "." components or doubled slashes), or nil if it can't safely be used as the
+/// name of a file in pkgs: it's absolute, has a ".." component, or has a control character.
+/// The locations come from pkginfo files, which are not trusted not to name files outside of pkgs.
+func normalizedPkgsItemPath(_ path: String) -> String? {
+    if path.hasPrefix("/") {
+        return nil
+    }
+    if path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+        return nil
+    }
+    let components = path.split(separator: "/", omittingEmptySubsequences: true)
+    if components.contains("..") {
+        return nil
+    }
+    let kept = components.filter { $0 != "." }
+    if kept.isEmpty {
+        return nil
+    }
+    return kept.joined(separator: "/")
+}
+
 struct RepoCleanOptions {
     var showAll = false
     var auto = false
@@ -199,9 +221,23 @@ class RepoCleaner {
                 errors.append("Missing 'name' or 'version' keys in \(pkginfoName)")
                 continue
             }
-            let pkgPath = pkginfo["installer_item_location"] as? String ?? ""
+            var pkgPath = pkginfo["installer_item_location"] as? String ?? ""
             let pkgSize = (pkginfo["installer_item_size"] as? Int ?? 0) * 1024
-            let uninstallPkgPath = pkginfo["uninstaller_item_location"] as? String ?? ""
+            var uninstallPkgPath = pkginfo["uninstaller_item_location"] as? String ?? ""
+            // (an unsafe location is an error, which keeps us from deleting anything)
+            var unsafeLocation = false
+            for (key, location) in [("installer_item_location", pkgPath), ("uninstaller_item_location", uninstallPkgPath)] {
+                if !location.isEmpty, normalizedPkgsItemPath(location) == nil {
+                    errors.append("Unsafe \(key) in \(pkginfoName): \(location.debugDescription)")
+                    unsafeLocation = true
+                }
+            }
+            if unsafeLocation {
+                continue
+            }
+            // use the names the repo lists the items by, so they can be matched
+            pkgPath = normalizedPkgsItemPath(pkgPath) ?? ""
+            uninstallPkgPath = normalizedPkgsItemPath(uninstallPkgPath) ?? ""
             let uninstallPkgSize = (pkginfo["uninstaller_item_size"] as? Int ?? 0) * 1024
 
             if !pkgPath.isEmpty {
@@ -483,6 +519,12 @@ class RepoCleaner {
                    !pkgPath.isEmpty,
                    !pkgsToKeep.contains(pkgPath)
                 {
+                    // (analysis doesn't let unsafe locations through; this is the last line of defense
+                    // against deleting something that's not in pkgs)
+                    guard normalizedPkgsItemPath(pkgPath) == pkgPath else {
+                        printStderr("Not deleting unsafe pkg location \(pkgPath.debugDescription)")
+                        continue
+                    }
                     let pkgToRemove = "pkgs/" + pkgPath
                     print("Removing \(pkgToRemove)")
                     do {

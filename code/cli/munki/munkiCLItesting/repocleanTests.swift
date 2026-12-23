@@ -164,3 +164,90 @@ struct repocleanRefusalTests {
         #expect(repo.exists("pkgs/Orphan.dmg"))
     }
 }
+
+struct pkgsItemPathTests {
+    @Test func ordinaryPathsAreKept() {
+        #expect(normalizedPkgsItemPath("Foo-1.0.dmg") == "Foo-1.0.dmg")
+        #expect(normalizedPkgsItemPath("apps/Foo/Foo-1.0.pkg") == "apps/Foo/Foo-1.0.pkg")
+        #expect(normalizedPkgsItemPath("apps/..hidden/a..b.pkg") == "apps/..hidden/a..b.pkg")
+    }
+
+    @Test func dotComponentsAndDoubledSlashesAreRemovedToMatchHowTheRepoListsItems() {
+        #expect(normalizedPkgsItemPath("./Foo.dmg") == "Foo.dmg")
+        #expect(normalizedPkgsItemPath("apps//Foo.dmg") == "apps/Foo.dmg")
+        #expect(normalizedPkgsItemPath("apps/./Foo.dmg") == "apps/Foo.dmg")
+    }
+
+    @Test func pathsThatCouldLeavePkgsAreRefused() {
+        for path in ["../pkgsinfo/Victim.plist", "apps/../../manifests/site_default", "..", "a/..", "/etc/passwd", "/"] {
+            #expect(normalizedPkgsItemPath(path) == nil, "\(path)")
+        }
+    }
+
+    @Test func emptyAndUnprintablePathsAreRefused() {
+        for path in ["", ".", "./", "a\u{0}b", "a\nb", "x\u{1B}[0m", "x\u{7F}"] {
+            #expect(normalizedPkgsItemPath(path) == nil, "\(path.debugDescription)")
+        }
+    }
+}
+
+struct repocleanUnsafeLocationTests {
+    private func cleaner(_ repo: ScratchRepo) -> RepoCleaner {
+        return RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+    }
+
+    private func addPkginfo(_ repo: ScratchRepo, name: String, version: String, location: String, key: String = "installer_item_location") throws {
+        let pkginfo: PlistDict = ["name": name, "version": version, "catalogs": ["production"], key: location]
+        try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/\(name)-\(version).plist"))
+    }
+
+    @Test func aLocationThatLeavesPkgsStopsAllDeletionAndDeletesNothingElsewhere() async throws {
+        for (key, location) in [("installer_item_location", "../pkgsinfo/Victim-1.0.plist"),
+                                ("uninstaller_item_location", "../manifests/site_default"),
+                                ("installer_item_location", "/etc/hosts")]
+        {
+            let repo = try ScratchRepo()
+            try repo.addFoo("2.0")
+            try repo.addFoo("3.0")
+            try repo.addManifest("site_default", items: ["Foo"])
+            // an old version, to be deleted, with a location that points at something else
+            try addPkginfo(repo, name: "Foo", version: "1.0", location: location, key: key)
+            let victimPkginfo: PlistDict = ["name": "Victim", "version": "1.0", "catalogs": ["production"]]
+            try plistToData(victimPkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Victim-1.0.plist"))
+            let c = cleaner(repo)
+            #expect(await !c.clean(), "\(location)")
+            #expect(c.errors.contains { $0.contains("Unsafe \(key)") })
+            #expect(repo.exists("pkgsinfo/Victim-1.0.plist"))
+            #expect(repo.exists("manifests/site_default"))
+            #expect(repo.exists("pkgs/Foo-2.0.dmg"))
+        }
+    }
+
+    @Test func deleteItemsNeverDeletesAnUnsafeLocationEvenIfOneGetsThrough() async throws {
+        let repo = try ScratchRepo()
+        try repo.writeRaw("pkgsinfo/Victim.plist", "x")
+        try repo.writeRaw("pkgs/Safe.dmg", "x")
+        let c = cleaner(repo)
+        c.itemsToDelete = [
+            ["resource_identifier": "pkgsinfo/Old.plist", "pkg_path": "../pkgsinfo/Victim.plist"],
+            ["resource_identifier": "pkgsinfo/Old2.plist", "pkg_path": "Safe.dmg", "uninstallpkg_path": "apps/../../pkgsinfo/Victim.plist"],
+        ]
+        await c.deleteItems()
+        #expect(repo.exists("pkgsinfo/Victim.plist"))
+        #expect(!repo.exists("pkgs/Safe.dmg"))
+    }
+
+    @Test func aLocationWrittenWithDotsIsStillSeenAsReferencedAndNotDeletedAsAnOrphan() async throws {
+        let repo = try ScratchRepo()
+        try repo.addManifest("site_default", items: ["Solo"])
+        try addPkginfo(repo, name: "Solo", version: "1.0", location: "./apps//Solo-1.0.dmg")
+        try FileManager.default.createDirectory(atPath: repo.root + "/pkgs/apps", withIntermediateDirectories: true)
+        try repo.writeRaw("pkgs/apps/Solo-1.0.dmg", "installer")
+        try repo.writeRaw("pkgs/Orphan.dmg", "x")
+        let c = cleaner(repo)
+        #expect(await c.clean())
+        #expect(c.errors.isEmpty)
+        #expect(repo.exists("pkgs/apps/Solo-1.0.dmg"))
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+    }
+}
