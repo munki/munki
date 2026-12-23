@@ -110,6 +110,8 @@ class RepoCleaner {
     var options: RepoCleanOptions
     var errors = [String]()
     var warnings = [String]()
+    /// problems deleting items from the repo
+    var deletionErrors = [String]()
     // how many items each listing of the repo returned
     var manifestListCount = 0
     var pkgsinfoListCount = 0
@@ -533,7 +535,9 @@ class RepoCleaner {
                     try await repo.delete(resourceIdentifier)
                     removed = true
                 } catch {
-                    printStderr("Error deleting \(resourceIdentifier): \(error.localizedDescription)")
+                    let message = "Error deleting \(resourceIdentifier): \(error.localizedDescription)"
+                    printStderr(message)
+                    deletionErrors.append(message)
                 }
             }
             if !removed {
@@ -556,7 +560,9 @@ class RepoCleaner {
                     // (analysis doesn't let unsafe locations through; this is the last line of defense
                     // against deleting something that's not in pkgs)
                     guard normalizedPkgsItemPath(pkgPath) == pkgPath else {
-                        printStderr("Not deleting unsafe pkg location \(pkgPath.debugDescription)")
+                        let message = "Not deleting unsafe pkg location \(pkgPath.debugDescription)"
+                        printStderr(message)
+                        deletionErrors.append(message)
                         continue
                     }
                     removedPkgs.insert(pkgPath)
@@ -565,7 +571,9 @@ class RepoCleaner {
                     do {
                         try await repo.delete(pkgToRemove)
                     } catch {
-                        printStderr("Error deleting \(pkgToRemove): \(error.localizedDescription)")
+                        let message = "Error deleting \(pkgToRemove): \(error.localizedDescription)"
+                        printStderr(message)
+                        deletionErrors.append(message)
                     }
                 }
             }
@@ -577,13 +585,16 @@ class RepoCleaner {
             do {
                 try await repo.delete(pkgToRemove)
             } catch {
-                printStderr("Error deleting \(pkgToRemove): \(error.localizedDescription)")
+                let message = "Error deleting \(pkgToRemove): \(error.localizedDescription)"
+                printStderr(message)
+                deletionErrors.append(message)
             }
         }
     }
 
-    /// Rebuilds our catalogs
-    func makeCatalogs() async {
+    /// Rebuilds our catalogs. Returns true if that went without errors.
+    @discardableResult
+    func makeCatalogs() async -> Bool {
         let options = MakeCatalogOptions(
             skipPkgCheck: false,
             force: false,
@@ -597,10 +608,13 @@ class RepoCleaner {
                 for error in catalogsmaker.errors {
                     printStderr(error)
                 }
+                return false
             }
         } catch {
             printStderr("Error building catalogs: \(error.localizedDescription)")
+            return false
         }
+        return true
     }
 
     /// Looks for signs that a listing of the repo didn't show what is really there (a missing or
@@ -638,7 +652,8 @@ class RepoCleaner {
     }
 
     ///  Clean our repo!
-    /// Returns false if there was something to delete but we refused to do it.
+    /// Returns true if everything went well: no problems analyzing the repo, nothing we refused to
+    /// delete, and no problems deleting items or rebuilding the catalogs afterward.
     func clean() async -> Bool {
         if options.keep < 1 {
             // with 0 or less, even the newest versions of items that no manifest uses would be deleted
@@ -650,6 +665,8 @@ class RepoCleaner {
         await findOrphanedPkgs()
         checkListings()
         findCleanupItems()
+        // (the errors found while analyzing the repo were printed by findCleanupItems)
+        var succeeded = errors.isEmpty
         if !itemsToDelete.isEmpty || !orphanedPkgs.isEmpty {
             for warning in warnings {
                 printStderr("WARNING: \(warning)")
@@ -667,15 +684,23 @@ class RepoCleaner {
                     let answer = readLine() ?? ""
                     if answer.lowercased().hasPrefix("y") {
                         await deleteItems()
-                        await makeCatalogs()
+                        if await !makeCatalogs() {
+                            succeeded = false
+                        }
                     }
                 }
             } else {
                 print("Auto mode selected, deleting pkginfo and pkg items marked as [to be DELETED]")
                 await deleteItems()
-                await makeCatalogs()
+                if await !makeCatalogs() {
+                    succeeded = false
+                }
             }
         }
-        return true
+        if !deletionErrors.isEmpty {
+            printStderr("\n\(deletionErrors.count) problem(s) occurred while deleting items from the repo.")
+            succeeded = false
+        }
+        return succeeded
     }
 }

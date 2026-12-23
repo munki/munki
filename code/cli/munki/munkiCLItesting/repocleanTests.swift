@@ -147,13 +147,23 @@ struct repocleanRefusalTests {
         #expect(repo.exists("pkgs/Foo-1.0.dmg"))
     }
 
-    @Test func errorsWithNothingToDeleteAreNotARefusal() async throws {
+    @Test func errorsWithNothingToDeleteStillMeanFailure() async throws {
         let repo = try ScratchRepo()
         try repo.addFoo("1.0")
         try repo.addManifest("site_default", items: ["Foo"])
         try repo.writeRaw("pkgsinfo/Broken.plist", "this is not a plist")
-        let result = await cleaner(repo).clean()
-        #expect(result)
+        let c = cleaner(repo)
+        #expect(await !c.clean())
+        // (there was nothing to delete, so nothing was)
+        #expect(repo.exists("pkgsinfo/Foo-1.0.plist") && repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(c.deletionErrors.isEmpty)
+    }
+
+    @Test func aRepoWithNothingToDoAndNoProblemsSucceeds() async throws {
+        let repo = try ScratchRepo()
+        try repo.addFoo("1.0")
+        try repo.addManifest("site_default", items: ["Foo"])
+        #expect(await cleaner(repo).clean())
     }
 
     @Test func refusingMeansNothingIsDeletedEvenWhenOrphansExist() async throws {
@@ -438,5 +448,64 @@ struct repocleanCaseTests {
         #expect(await c.clean())
         #expect(repo.exists("pkgs/Foo-1.0.dmg"))
         #expect(!repo.exists("pkgs/Foo-1.0.dmg.old") && !repo.exists("pkgs/Other.dmg"))
+    }
+}
+
+struct repocleanResultTests {
+    private func cleaner(_ repo: ScratchRepo) -> RepoCleaner {
+        return RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+    }
+
+    private func repoWithThreeVersions() throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        for version in ["1.0", "2.0", "3.0"] {
+            try repo.addFoo(version)
+        }
+        try repo.addManifest("site_default", items: ["Foo"])
+        return repo
+    }
+
+    @Test func aCleanRunSucceeds() async throws {
+        let repo = try repoWithThreeVersions()
+        let c = cleaner(repo)
+        #expect(await c.clean())
+        #expect(c.deletionErrors.isEmpty)
+    }
+
+    @Test func aFailedDeletionOfAPkginfoMakesTheRunFail() async throws {
+        let repo = try repoWithThreeVersions()
+        repo.failDeletes = ["pkgsinfo/Foo-1.0.plist"]
+        let c = cleaner(repo)
+        #expect(await !c.clean())
+        #expect(c.deletionErrors.count == 1)
+        // the rest of the work was still done
+        #expect(!repo.exists("pkgsinfo/Foo-2.0.plist"))
+    }
+
+    @Test func aFailedDeletionOfAPkgMakesTheRunFail() async throws {
+        let repo = try repoWithThreeVersions()
+        repo.failDeletes = ["pkgs/Foo-2.0.dmg"]
+        let c = cleaner(repo)
+        #expect(await !c.clean())
+        #expect(c.deletionErrors.contains { $0.contains("pkgs/Foo-2.0.dmg") })
+    }
+
+    @Test func aFailedDeletionOfAnOrphanMakesTheRunFail() async throws {
+        let repo = try repoWithThreeVersions()
+        try repo.writeRaw("pkgs/Orphan.dmg", "x")
+        repo.failDeletes = ["pkgs/Orphan.dmg"]
+        let c = cleaner(repo)
+        #expect(await !c.clean())
+        #expect(c.deletionErrors.contains { $0.contains("pkgs/Orphan.dmg") })
+    }
+
+    @Test func aFailureToRebuildTheCatalogsMakesTheRunFail() async throws {
+        let repo = try repoWithThreeVersions()
+        repo.failPuts = ["catalogs/all"]
+        let c = cleaner(repo)
+        #expect(await !c.clean())
+        // the deletions themselves went fine
+        #expect(c.deletionErrors.isEmpty)
+        #expect(!repo.exists("pkgs/Foo-1.0.dmg"))
     }
 }

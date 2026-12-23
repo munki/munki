@@ -106,16 +106,16 @@ struct RepoClean: AsyncParsableCommand {
             )
             let cleaner = RepoCleaner(repo: repo, options: options)
             if await !cleaner.clean() {
-                throw ExitCode(1)
+                throw ExitCode.failure
             }
         } catch let error as ExitCode {
             throw error
         } catch let error as MunkiError {
             printStderr("Repo error: \(error.description)")
-            throw ExitCode(-1)
+            throw ExitCode.failure
         } catch {
             printStderr("Unexpected error: \(error)")
-            throw ExitCode(-1)
+            throw ExitCode.failure
         }
     }
 }
