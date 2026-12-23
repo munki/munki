@@ -377,3 +377,66 @@ struct repocleanKeepTests {
         #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
     }
 }
+
+struct repocleanCaseTests {
+    private func cleaner(_ repo: ScratchRepo, keep: Int = 1) -> RepoCleaner {
+        return RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: keep, repoURL: "scratch"))
+    }
+
+    private func addPkginfo(_ repo: ScratchRepo, version: String, location: String) throws {
+        let pkginfo: PlistDict = ["name": "Foo", "version": version, "catalogs": ["production"], "installer_item_location": location]
+        try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Foo-\(version).plist"))
+    }
+
+    @Test func pathSetIgnoresCase() {
+        var set = PkgPathSet()
+        set.insert("Apps/Foo.dmg")
+        #expect(set.contains("apps/foo.dmg"))
+        #expect(set.contains("APPS/FOO.DMG"))
+        #expect(!set.contains("apps/foo2.dmg"))
+        #expect(!PkgPathSet().contains("apps/foo.dmg"))
+    }
+
+    @Test func anInstallerReferencedWithDifferentCaseIsNotAnOrphan() async throws {
+        let repo = try ScratchRepo()
+        try repo.addManifest("site_default", items: ["Foo"])
+        try addPkginfo(repo, version: "1.0", location: "Apps/Foo-1.0.dmg")
+        try FileManager.default.createDirectory(atPath: repo.root + "/pkgs/apps", withIntermediateDirectories: true)
+        try repo.writeRaw("pkgs/apps/foo-1.0.dmg", "installer")
+        try repo.writeRaw("pkgs/Orphan.dmg", "x")
+        let c = cleaner(repo)
+        #expect(await c.clean())
+        #expect(c.orphanedPkgs == ["Orphan.dmg"])
+        #expect(repo.exists("pkgs/apps/foo-1.0.dmg"))
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+    }
+
+    @Test func anInstallerAKeptItemUsesIsNotDeletedWhenAnOldItemNamesItWithDifferentCase() async throws {
+        let repo = try ScratchRepo()
+        try repo.addManifest("site_default", items: ["Foo"])
+        // the old version refers to the installer in lower case; the kept one in mixed case
+        try addPkginfo(repo, version: "1.0", location: "foo-shared.dmg")
+        try addPkginfo(repo, version: "2.0", location: "Foo-Shared.dmg")
+        try repo.writeRaw("pkgs/Foo-Shared.dmg", "installer")
+        let c = cleaner(repo)
+        #expect(await c.clean())
+        // the old pkginfo is deleted
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+        #expect(repo.exists("pkgsinfo/Foo-2.0.plist"))
+        // but the file the kept pkginfo needs is still there
+        #expect(repo.exists("pkgs/Foo-Shared.dmg"))
+    }
+
+    @Test func installersNothingRefersToAreStillDeleted() async throws {
+        let repo = try ScratchRepo()
+        try repo.addManifest("site_default", items: ["Foo"])
+        try addPkginfo(repo, version: "1.0", location: "Foo-1.0.dmg")
+        try repo.writeRaw("pkgs/Foo-1.0.dmg", "installer")
+        try repo.writeRaw("pkgs/Foo-1.0.dmg.old", "x")
+        try repo.writeRaw("pkgs/Other.dmg", "x")
+        let c = cleaner(repo)
+        #expect(await c.clean())
+        #expect(repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(!repo.exists("pkgs/Foo-1.0.dmg.old") && !repo.exists("pkgs/Other.dmg"))
+    }
+}

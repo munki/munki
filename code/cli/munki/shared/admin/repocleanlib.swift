@@ -75,6 +75,22 @@ func normalizedPkgsItemPath(_ path: String) -> String? {
     return kept.joined(separator: "/")
 }
 
+/// A set of item paths in pkgs that ignores case. On a case-insensitive filesystem (the default on
+/// macOS) a pkginfo that refers to "Apps/Foo.dmg" uses the file the repo lists as "apps/foo.dmg",
+/// so the two have to count as the same item: otherwise the file would look unused and be deleted.
+/// (On a case-sensitive filesystem this errs on the side of keeping files.)
+struct PkgPathSet {
+    private var keys = Set<String>()
+
+    mutating func insert(_ path: String) {
+        keys.insert(path.lowercased())
+    }
+
+    func contains(_ path: String) -> Bool {
+        return keys.contains(path.lowercased())
+    }
+}
+
 struct RepoCleanOptions {
     var showAll = false
     var auto = false
@@ -101,12 +117,12 @@ class RepoCleaner {
     var manifestItems = Set<String>()
     var manifestItemsWithVersions = Set<ItemWithVersion>()
     var pkginfoDB = PlistDict()
-    var referencedPkgs = Set<String>()
+    var referencedPkgs = PkgPathSet()
     var orphanedPkgs = [String]()
     var requiredItems = Set<ItemWithVersion>()
     var pkginfoCount = 0
     var itemsToDelete = [PlistDict]()
-    var pkgsToKeep = Set<String>()
+    var pkgsToKeep = PkgPathSet()
 
     init(repo: Repo, options: RepoCleanOptions) {
         self.repo = repo
