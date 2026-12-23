@@ -98,6 +98,8 @@ struct PkgPathSet {
 struct RepoCleanOptions {
     var showAll = false
     var auto = false
+    /// Neither delete, nor ask about deleting, items in pkgs that no pkginfo item refers to
+    var skipOrphans = false
     var keep = 2
     var repoURL: String
     var plugin = "FileRepo"
@@ -139,6 +141,16 @@ class RepoCleaner {
         self.options = options
     }
 
+    /// Orphaned items in pkgs that look like installers
+    var orphanedInstallers: [String] {
+        return orphanedPkgs.filter { hasValidInstallerItemExt($0) }
+    }
+
+    /// Orphaned items in pkgs that don't look like installers: a README, a stray file, ...
+    var orphanedOtherFiles: [String] {
+        return orphanedPkgs.filter { !hasValidInstallerItemExt($0) }
+    }
+
     /// Prints, unless we're being quiet
     private func say(_ items: Any..., terminator: String = "\n") {
         if !quiet {
@@ -150,7 +162,7 @@ class RepoCleaner {
     /// delete and human-readable sizes for the pkginfo items and
     /// pkgs that are to be deleted
     func getItemsToDeleteStats() -> (Int, String, String) {
-        var count = orphanedPkgs.count
+        var count = 0
         var pkginfoTotalSize = 0
         var pkgTotalSize = 0
         for item in itemsToDelete {
@@ -508,12 +520,7 @@ class RepoCleaner {
                 say()
             }
         }
-        if !orphanedPkgs.isEmpty {
-            say("The following pkgs are not referred to by any pkginfo item:")
-            for pkg in orphanedPkgs {
-                say("\t\(pkg)")
-            }
-        }
+        printOrphans()
         /* if printThis {
              print()
          } */
@@ -529,7 +536,8 @@ class RepoCleaner {
         say("pkginfo space savings:   \(pkginfoSize)")
         say("pkg space savings:       \(pkgSize)")
         if !orphanedPkgs.isEmpty {
-            say("                         (Unknown additional pkg space savings from \(orphanedPkgs.count) orphaned pkgs)")
+            say("orphaned installer items: \(orphanedInstallers.count) (deleted separately, after asking)")
+            say("other files not referred to: \(orphanedOtherFiles.count) (never deleted without being asked about them separately)")
         }
         if !errors.isEmpty, !quiet {
             printStderr("\nErrors encountered when processing repo:\n")
@@ -539,7 +547,23 @@ class RepoCleaner {
         }
     }
 
-    /// Deletes items from the repo
+    /// Lists the items in pkgs that no pkginfo item refers to
+    func printOrphans() {
+        if !orphanedInstallers.isEmpty {
+            say("The following installer items are not referred to by any pkginfo item:")
+            for pkg in orphanedInstallers {
+                say("\t\(pkg)")
+            }
+        }
+        if !orphanedOtherFiles.isEmpty {
+            say("The following files in pkgs are not referred to by any pkginfo item, and don't look like installer items:")
+            for pkg in orphanedOtherFiles {
+                say("\t\(pkg)")
+            }
+        }
+    }
+
+    /// Deletes pkginfo items from the repo, and the installer items only they use
     func deleteItems() async {
         // First remove the old pkginfo items. If one can't be removed, it's still in the repo and
         // still refers to its installers, so those must not be removed, even if another pkginfo
@@ -597,8 +621,11 @@ class RepoCleaner {
                 }
             }
         }
-        // remove orphaned pkgs
-        for pkg in orphanedPkgs {
+    }
+
+    /// Deletes items from pkgs that no pkginfo item refers to
+    func deleteOrphans(_ paths: [String]) async {
+        for pkg in paths {
             let pkgToRemove = "pkgs/" + pkg
             print("Removing \(pkgToRemove)")
             do {
@@ -676,16 +703,24 @@ class RepoCleaner {
         case refused
         /// everything we meant to delete is now protected or gone
         case nothingLeft
-        /// there is still something to delete (itemsToDelete, orphanedPkgs and pkgsToKeep are updated)
+        /// there is still something to delete (the lists of what to delete are updated)
         case readyToDelete
     }
 
+    /// The two things we delete, one after the other, each after its own confirmation
+    enum DeletionStage {
+        /// old pkginfo items, and the installers only they use
+        case pkginfoItems
+        /// items in pkgs that no pkginfo item refers to
+        case orphans
+    }
+
     /// The repo can change after we analyze it (an admin edits a manifest while we wait for an answer to
-    /// the confirmation prompt, a package is imported while we work), so before deleting anything the
+    /// a confirmation prompt, a package is imported while we work), so before deleting anything the
     /// repo is analyzed again. We only delete what both analyses agree on, so anything that has become
     /// protected in the meantime is kept, and anything that has become deletable is left alone, as the
     /// person never saw it. A problem found this time means nothing is deleted.
-    func reverifyBeforeDeleting() async -> ReverifyResult {
+    func reverifyBeforeDeleting(_ stage: DeletionStage) async -> ReverifyResult {
         if let beforeReverify {
             await beforeReverify()
         }
@@ -711,57 +746,85 @@ class RepoCleaner {
             return .refused
         }
 
-        // the items both analyses want to delete (with the up to date information about them)
-        var freshItems = [String: PlistDict]()
-        for item in fresh.itemsToDelete {
-            if let identifier = item["resource_identifier"] as? String {
-                freshItems[identifier] = item
+        switch stage {
+        case .pkginfoItems:
+            // the items both analyses want to delete (with the up to date information about them)
+            var freshItems = [String: PlistDict]()
+            for item in fresh.itemsToDelete {
+                if let identifier = item["resource_identifier"] as? String {
+                    freshItems[identifier] = item
+                }
             }
-        }
-        var stillToDelete = [PlistDict]()
-        var stillToDeleteIdentifiers = Set<String>()
-        for item in itemsToDelete {
-            if let identifier = item["resource_identifier"] as? String,
-               let freshItem = freshItems[identifier]
-            {
-                stillToDelete.append(freshItem)
-                stillToDeleteIdentifiers.insert(identifier)
+            var stillToDelete = [PlistDict]()
+            var stillToDeleteIdentifiers = Set<String>()
+            for item in itemsToDelete {
+                if let identifier = item["resource_identifier"] as? String,
+                   let freshItem = freshItems[identifier]
+                {
+                    stillToDelete.append(freshItem)
+                    stillToDeleteIdentifiers.insert(identifier)
+                }
             }
-        }
-        // pkginfo items that are in the repo now and won't be deleted still need their installers
-        var keep = pkgsToKeep
-        keep.formUnion(fresh.pkgsToKeep)
-        for item in fresh.itemsToDelete {
-            if let identifier = item["resource_identifier"] as? String,
-               !stillToDeleteIdentifiers.contains(identifier)
-            {
-                for key in ["pkg_path", "uninstallpkg_path"] {
-                    if let pkgPath = item[key] as? String, !pkgPath.isEmpty {
-                        keep.insert(pkgPath)
+            // pkginfo items that are in the repo now and won't be deleted still need their installers
+            var keep = pkgsToKeep
+            keep.formUnion(fresh.pkgsToKeep)
+            for item in fresh.itemsToDelete {
+                if let identifier = item["resource_identifier"] as? String,
+                   !stillToDeleteIdentifiers.contains(identifier)
+                {
+                    for key in ["pkg_path", "uninstallpkg_path"] {
+                        if let pkgPath = item[key] as? String, !pkgPath.isEmpty {
+                            keep.insert(pkgPath)
+                        }
                     }
                 }
             }
-        }
-        let freshOrphans = Set(fresh.orphanedPkgs)
-        let stillOrphaned = orphanedPkgs.filter { freshOrphans.contains($0) }
-
-        let keptItemCount = itemsToDelete.count - stillToDelete.count
-        let keptOrphanCount = orphanedPkgs.count - stillOrphaned.count
-        if keptItemCount > 0 || keptOrphanCount > 0 {
-            print("The repo changed while we were working: \(keptItemCount) pkginfo item(s) and " +
-                "\(keptOrphanCount) orphaned pkg(s) are no longer to be deleted, and will be kept.")
-        }
-        itemsToDelete = stillToDelete
-        orphanedPkgs = stillOrphaned
-        pkgsToKeep = keep
-        if itemsToDelete.isEmpty, orphanedPkgs.isEmpty {
-            print("There is nothing left to delete.")
-            return .nothingLeft
+            let keptItemCount = itemsToDelete.count - stillToDelete.count
+            if keptItemCount > 0 {
+                print("The repo changed while we were working: \(keptItemCount) pkginfo item(s) " +
+                    "are no longer to be deleted, and will be kept.")
+            }
+            itemsToDelete = stillToDelete
+            pkgsToKeep = keep
+            if itemsToDelete.isEmpty {
+                print("There is nothing left to delete.")
+                return .nothingLeft
+            }
+        case .orphans:
+            let freshOrphans = Set(fresh.orphanedPkgs)
+            let stillOrphaned = orphanedPkgs.filter { freshOrphans.contains($0) }
+            let keptCount = orphanedPkgs.count - stillOrphaned.count
+            if keptCount > 0 {
+                print("The repo changed while we were working: \(keptCount) item(s) in pkgs are " +
+                    "no longer orphaned or are gone, and will be kept.")
+            }
+            orphanedPkgs = stillOrphaned
+            if orphanedPkgs.isEmpty {
+                print("There is nothing left to delete.")
+                return .nothingLeft
+            }
         }
         return .readyToDelete
     }
 
+    /// Asks the person a question and returns their answer. Tests replace this.
+    var ask: (String) -> String = { question in
+        print(question, terminator: "")
+        return readLine() ?? ""
+    }
+
+    /// Asks a yes or no question, with no as the default
+    private func confirm(_ question: String) -> Bool {
+        return ask(question + " [y/N] ").lowercased().hasPrefix("y")
+    }
+
     ///  Clean our repo!
+    /// Old pkginfo items (and the installers only they use) are deleted first. Then, separately, and after
+    /// asking separately, the items in pkgs that no pkginfo item refers to are deleted. Those are the
+    /// likeliest to have just been uploaded for a pkginfo item that doesn't exist yet, and the ones that
+    /// may not be installers at all, so we ask about the installers and the other files separately,
+    /// and never delete other files without being asked (--auto doesn't ask).
+    /// With skipOrphans, we don't delete or ask about the items in pkgs that nothing refers to.
     /// Returns true if everything went well: no problems analyzing the repo, nothing we refused to
     /// delete, and no problems deleting items or rebuilding the catalogs afterward.
     func clean() async -> Bool {
@@ -777,39 +840,86 @@ class RepoCleaner {
         findCleanupItems()
         // (the errors found while analyzing the repo were printed by findCleanupItems)
         var succeeded = errors.isEmpty
-        if !itemsToDelete.isEmpty || !orphanedPkgs.isEmpty {
-            for warning in warnings {
-                printStderr("WARNING: \(warning)")
+        if itemsToDelete.isEmpty, options.skipOrphans || orphanedPkgs.isEmpty {
+            if options.skipOrphans, !orphanedPkgs.isEmpty {
+                print("Skipping the \(orphanedPkgs.count) item(s) in pkgs that nothing refers to (--skip-orphans).")
             }
-            if let reason = reasonNotToDelete() {
-                printStderr("\n" + reason)
-                return false
-            }
+            return succeeded
+        }
+        for warning in warnings {
+            printStderr("WARNING: \(warning)")
+        }
+        if let reason = reasonNotToDelete() {
+            printStderr("\n" + reason)
+            return false
+        }
+
+        // first, the old pkginfo items
+        if !itemsToDelete.isEmpty {
             print()
-            var confirmed = false
-            if !options.auto {
-                print("Delete pkginfo and pkg items marked as [to be DELETED]? WARNING: This action cannot be undone. [y/N] ", terminator: "")
-                let answer = readLine() ?? ""
-                if answer.lowercased().hasPrefix("y") {
-                    print("Are you sure? This action cannot be undone. [y/N] ", terminator: "")
-                    let answer = readLine() ?? ""
-                    confirmed = answer.lowercased().hasPrefix("y")
-                }
+            var confirmed = true
+            if options.auto {
+                print("Auto mode selected, deleting pkginfo items marked as [to be DELETED]")
             } else {
-                print("Auto mode selected, deleting pkginfo and pkg items marked as [to be DELETED]")
-                confirmed = true
+                confirmed = confirm("Delete pkginfo and pkg items marked as [to be DELETED]? WARNING: This action cannot be undone.")
+                    && confirm("Are you sure? This action cannot be undone.")
             }
             if confirmed {
-                switch await reverifyBeforeDeleting() {
+                switch await reverifyBeforeDeleting(.pkginfoItems) {
                 case .refused:
                     return false
                 case .nothingLeft:
                     break
                 case .readyToDelete:
                     await deleteItems()
-                    if !(await makeCatalogs()) {
+                    if await !makeCatalogs() {
                         succeeded = false
                     }
+                }
+            }
+        }
+
+        // then, separately, what's in pkgs that nothing refers to
+        if options.skipOrphans, !orphanedPkgs.isEmpty {
+            print()
+            print("Skipping the \(orphanedPkgs.count) item(s) in pkgs that nothing refers to (--skip-orphans).")
+        } else if !orphanedPkgs.isEmpty {
+            var toDelete = [String]()
+            print()
+            if !orphanedInstallers.isEmpty {
+                print("These installer items are not referred to by any pkginfo item:")
+                for pkg in orphanedInstallers {
+                    print("\t\(pkg)")
+                }
+                let confirmed = options.auto
+                    || confirm("Delete these \(orphanedInstallers.count) orphaned installer item(s)? WARNING: This action cannot be undone.")
+                if confirmed {
+                    toDelete += orphanedInstallers
+                }
+            }
+            if !orphanedOtherFiles.isEmpty {
+                print("These files in pkgs are not referred to by any pkginfo item, and don't look like installer items:")
+                for pkg in orphanedOtherFiles {
+                    print("\t\(pkg)")
+                }
+                if options.auto {
+                    print("Not deleting these in auto mode; run repoclean without --auto to be asked about them.")
+                } else if confirm("Delete these \(orphanedOtherFiles.count) other file(s)? WARNING: This action cannot be undone.") {
+                    toDelete += orphanedOtherFiles
+                }
+            }
+            if !toDelete.isEmpty {
+                // (this is the analysis that counts: we may have waited a while for the answers)
+                let asked = orphanedPkgs
+                orphanedPkgs = toDelete
+                switch await reverifyBeforeDeleting(.orphans) {
+                case .refused:
+                    orphanedPkgs = asked
+                    return false
+                case .nothingLeft:
+                    break
+                case .readyToDelete:
+                    await deleteOrphans(orphanedPkgs)
                 }
             }
         }

@@ -51,6 +51,10 @@ struct RepoClean: AsyncParsableCommand {
           help: "Do not prompt for confirmation before deleting repo items. Use with caution.")
     var auto = false
 
+    @Flag(name: .long,
+          help: "Don't delete, or ask about deleting, items in pkgs that no pkginfo item refers to.")
+    var skipOrphans = false
+
     @Argument(help: "Path to Munki repo")
     var repo_path = ""
 
@@ -101,6 +105,7 @@ struct RepoClean: AsyncParsableCommand {
             let options = RepoCleanOptions(
                 showAll: showAll,
                 auto: auto,
+                skipOrphans: skipOrphans,
                 keep: keep,
                 repoURL: actualRepoUrl,
                 plugin: plugin

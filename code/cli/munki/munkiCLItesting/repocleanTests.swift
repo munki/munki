@@ -437,7 +437,7 @@ struct repocleanCaseTests {
         #expect(repo.exists("pkgs/Foo-Shared.dmg"))
     }
 
-    @Test func installersNothingRefersToAreStillDeleted() async throws {
+    @Test func installersNothingRefersToAreStillDeletedInAutoMode() async throws {
         let repo = try ScratchRepo()
         try repo.addManifest("site_default", items: ["Foo"])
         try addPkginfo(repo, version: "1.0", location: "Foo-1.0.dmg")
@@ -447,7 +447,9 @@ struct repocleanCaseTests {
         let c = cleaner(repo)
         #expect(await c.clean())
         #expect(repo.exists("pkgs/Foo-1.0.dmg"))
-        #expect(!repo.exists("pkgs/Foo-1.0.dmg.old") && !repo.exists("pkgs/Other.dmg"))
+        #expect(!repo.exists("pkgs/Other.dmg"))
+        // a file that doesn't look like an installer is not deleted without being asked
+        #expect(repo.exists("pkgs/Foo-1.0.dmg.old"))
     }
 }
 
@@ -600,7 +602,7 @@ struct repocleanChangedRepoTests {
     private func clean(_ repo: ScratchRepo, change: @escaping () async throws -> Void) async -> (succeeded: Bool, cleaner: RepoCleaner) {
         let cleaner = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
         cleaner.beforeReverify = { try? await change() }
-        return (await cleaner.clean(), cleaner)
+        return await (cleaner.clean(), cleaner)
     }
 
     @Test func aRepoThatDidntChangeIsCleanedAsPlanned() async throws {
@@ -694,5 +696,210 @@ struct repocleanChangedRepoTests {
         }
         // (nothing was deleted, so the catalogs weren't rebuilt)
         #expect(repo.catalogFiles().isEmpty)
+    }
+}
+
+struct repocleanOrphanConfirmationTests {
+    /// A repo with Foo 1.0 and 2.0 (1.0 is to be deleted, with keep 1), an orphaned installer and an orphaned README
+    private func repoWithOrphans() throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        try repo.addFoo("1.0")
+        try repo.addFoo("2.0")
+        try repo.addManifest("site_default", items: ["Foo"])
+        try repo.writeRaw("pkgs/Orphan.dmg", "installer")
+        try repo.writeRaw("pkgs/README.txt", "notes")
+        return repo
+    }
+
+    /// Cleans interactively, answering the questions in order ("y" or "n", and "n" for any beyond those).
+    /// Returns whether it succeeded and the questions that were asked.
+    private func clean(_ repo: ScratchRepo, answers: [String], onQuestion: ((Int, String) -> Void)? = nil) async -> (Bool, [String]) {
+        let cleaner = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: false, keep: 1, repoURL: "scratch"))
+        var asked = [String]()
+        cleaner.ask = { question in
+            let index = asked.count
+            asked.append(question)
+            onQuestion?(index, question)
+            return index < answers.count ? answers[index] : "n"
+        }
+        let result = await cleaner.clean()
+        return (result, asked)
+    }
+
+    @Test func eachKindOfDeletionIsAskedAboutSeparately() async throws {
+        let repo = try repoWithOrphans()
+        let (succeeded, asked) = await clean(repo, answers: ["y", "y", "y", "y"])
+        #expect(succeeded)
+        // pkginfo (asked twice), orphaned installers, other files
+        #expect(asked.count == 4)
+        guard asked.count == 4 else { return } // (so a wrong count is a failure, not a crash)
+        #expect(asked[0].contains("pkginfo and pkg items") && asked[1].contains("Are you sure"))
+        #expect(asked[2].contains("orphaned installer item"))
+        #expect(asked[3].contains("other file"))
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist") && !repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+        #expect(!repo.exists("pkgs/README.txt"))
+    }
+
+    @Test func otherFilesAreOnlyDeletedIfTheirOwnQuestionIsAnsweredYes() async throws {
+        let repo = try repoWithOrphans()
+        let (succeeded, _) = await clean(repo, answers: ["y", "y", "y", "n"])
+        #expect(succeeded)
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+        #expect(repo.exists("pkgs/README.txt"))
+    }
+
+    @Test func decliningTheInstallersStillAllowsDeletingTheOtherFiles() async throws {
+        let repo = try repoWithOrphans()
+        _ = await clean(repo, answers: ["y", "y", "n", "y"])
+        #expect(repo.exists("pkgs/Orphan.dmg"))
+        #expect(!repo.exists("pkgs/README.txt"))
+    }
+
+    @Test func decliningThePkginfoItemsDoesNotSkipTheOrphanQuestions() async throws {
+        let repo = try repoWithOrphans()
+        // (a "no" to the first question means "Are you sure?" isn't asked)
+        let (_, asked) = await clean(repo, answers: ["n", "y", "n"])
+        #expect(asked.count == 3)
+        guard asked.count == 3 else { return }
+        #expect(asked[1].contains("orphaned installer item"))
+        #expect(repo.exists("pkgsinfo/Foo-1.0.plist") && repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+    }
+
+    @Test func sayingNoToEverythingDeletesNothing() async throws {
+        let repo = try repoWithOrphans()
+        let (succeeded, _) = await clean(repo, answers: [])
+        #expect(succeeded)
+        for path in ["pkgsinfo/Foo-1.0.plist", "pkgs/Foo-1.0.dmg", "pkgs/Orphan.dmg", "pkgs/README.txt"] {
+            #expect(repo.exists(path), "\(path)")
+        }
+    }
+
+    @Test func noOtherFilesMeansNoQuestionAboutThem() async throws {
+        let repo = try repoWithOrphans()
+        try FileManager.default.removeItem(atPath: repo.root + "/pkgs/README.txt")
+        let (_, asked) = await clean(repo, answers: ["y", "y", "y"])
+        #expect(asked.count == 3)
+        #expect(!asked.contains { $0.contains("other file") })
+    }
+
+    @Test func anInstallerUploadedWhileWeWaitForTheAnswerIsKept() async throws {
+        let repo = try repoWithOrphans()
+        // while the person is deciding about the orphaned installers, a pkginfo for Orphan.dmg is imported
+        let (succeeded, _) = await clean(repo, answers: ["y", "y", "y", "n"]) { index, _ in
+            if index == 2 {
+                let pkginfo: PlistDict = ["name": "Bar", "version": "1.0", "catalogs": ["production"], "installer_item_location": "Orphan.dmg"]
+                try? plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Bar-1.0.plist"))
+            }
+        }
+        #expect(succeeded)
+        #expect(repo.exists("pkgs/Orphan.dmg"))
+        // and the earlier deletion of pkginfo items went ahead
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+    }
+
+    @Test func autoModeDeletesOrphanedInstallersButNotOtherFilesAndAsksNothing() async throws {
+        let repo = try repoWithOrphans()
+        let cleaner = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+        var asked = 0
+        cleaner.ask = { _ in
+            asked += 1
+            return "y"
+        }
+        #expect(await cleaner.clean())
+        #expect(asked == 0)
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+        #expect(repo.exists("pkgs/README.txt"))
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+    }
+
+    @Test func orphansAreSplitIntoInstallersAndOtherFiles() async throws {
+        let repo = try repoWithOrphans()
+        try repo.writeRaw("pkgs/Tool.pkg", "x")
+        try repo.writeRaw("pkgs/Tool.MPKG", "x")
+        try repo.writeRaw("pkgs/macOS.iso", "x")
+        let c = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+        await c.analyzeManifests()
+        await c.analyzePkgsinfo()
+        await c.findOrphanedPkgs()
+        #expect(Set(c.orphanedInstallers) == ["Orphan.dmg", "Tool.pkg", "Tool.MPKG", "macOS.iso"])
+        #expect(c.orphanedOtherFiles == ["README.txt"])
+    }
+}
+
+struct repocleanSkipOrphansTests {
+    /// Foo 1.0 and 2.0 (1.0 is to be deleted, with keep 1), an orphaned installer and an orphaned README
+    private func repoWithOrphans() throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        try repo.addFoo("1.0")
+        try repo.addFoo("2.0")
+        try repo.addManifest("site_default", items: ["Foo"])
+        try repo.writeRaw("pkgs/Orphan.dmg", "installer")
+        try repo.writeRaw("pkgs/README.txt", "notes")
+        return repo
+    }
+
+    private func cleaner(_ repo: ScratchRepo, auto: Bool, answers: [String] = []) -> (RepoCleaner, () -> [String]) {
+        let c = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: auto, skipOrphans: true, keep: 1, repoURL: "scratch"))
+        var asked = [String]()
+        c.ask = { question in
+            let index = asked.count
+            asked.append(question)
+            return index < answers.count ? answers[index] : "n"
+        }
+        return (c, { asked })
+    }
+
+    @Test func autoModeWithSkipOrphansKeepsEveryOrphan() async throws {
+        let repo = try repoWithOrphans()
+        let (c, asked) = cleaner(repo, auto: true)
+        #expect(await c.clean())
+        #expect(asked().isEmpty)
+        #expect(repo.exists("pkgs/Orphan.dmg") && repo.exists("pkgs/README.txt"))
+        // the rest of the cleaning is unaffected
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist") && !repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func interactiveRunWithSkipOrphansNeverAsksAboutThem() async throws {
+        let repo = try repoWithOrphans()
+        let (c, asked) = cleaner(repo, auto: false, answers: ["y", "y", "y", "y"])
+        #expect(await c.clean())
+        // only the two questions about the pkginfo items
+        #expect(asked().count == 2)
+        #expect(!asked().contains { $0.contains("orphan") || $0.contains("other file") })
+        #expect(repo.exists("pkgs/Orphan.dmg") && repo.exists("pkgs/README.txt"))
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+    }
+
+    @Test func nothingIsAskedOrDeletedWhenOnlyOrphansExistAndTheyAreSkipped() async throws {
+        let repo = try ScratchRepo()
+        try repo.addFoo("1.0")
+        try repo.addManifest("site_default", items: ["Foo"])
+        try repo.writeRaw("pkgs/Orphan.dmg", "installer")
+        let (c, asked) = cleaner(repo, auto: false, answers: ["y", "y", "y"])
+        #expect(await c.clean())
+        #expect(asked().isEmpty)
+        #expect(repo.exists("pkgs/Orphan.dmg"))
+    }
+
+    @Test func skippedOrphansDontMakeAProblemWithTheRepoMatterWhenThereIsNothingToDelete() async throws {
+        // (there are errors, so the run fails, as always; but there's no deletion to refuse)
+        let repo = try ScratchRepo()
+        try repo.addFoo("1.0")
+        try repo.addManifest("site_default", items: ["Foo"])
+        try repo.writeRaw("pkgs/Orphan.dmg", "installer")
+        try repo.writeRaw("pkgsinfo/Broken.plist", "this is not a plist")
+        let (c, _) = cleaner(repo, auto: true)
+        #expect(await !c.clean())
+        #expect(repo.exists("pkgs/Orphan.dmg"))
+    }
+
+    @Test func withoutTheOptionOrphansAreStillHandled() async throws {
+        let repo = try repoWithOrphans()
+        let c = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+        #expect(await c.clean())
+        #expect(!repo.exists("pkgs/Orphan.dmg"))
+        #expect(repo.exists("pkgs/README.txt"))
     }
 }
