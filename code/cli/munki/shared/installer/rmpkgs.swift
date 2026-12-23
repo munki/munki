@@ -488,6 +488,23 @@ func getPkgKeysFromPkgDB(pkgids: [String]) throws -> [String] {
     return try firstColumnOfEveryRow(of: query, connection: connection)
 }
 
+/// Returns the package ids, from `pkgids`, that aren't in our database, each one once and in the
+/// order given. (A package can be missing because it was already removed, or never installed.)
+func pkgIdsMissingFromPkgDB(_ pkgids: [String]) throws -> [String] {
+    if pkgids.isEmpty {
+        return []
+    }
+    let sqlString = "SELECT pkgid FROM pkgs WHERE pkgid IN " + placeholderList(count: pkgids.count)
+    let connection = try SQL3Connection(pkgDBPath())
+    let query = try SQL3Statement(connection: connection, SQLString: sqlString)
+    for (index, pkgid) in pkgids.enumerated() {
+        try query.bindText(pkgid, position: Int32(index + 1))
+    }
+    let knownPkgIds = Set(try firstColumnOfEveryRow(of: query, connection: connection))
+    var seen = Set<String>()
+    return pkgids.filter { !knownPkgIds.contains($0) && seen.insert($0).inserted }
+}
+
 /// Queries our database for paths to remove.
 func getPathsToRemove(pkgKeys: [String]) throws -> [String] {
     // keys that aren't numbers can't match anything in the database
@@ -781,6 +798,10 @@ func removePackages(
     var pkgKeys = [String]()
     do {
         pkgKeys = try getPkgKeysFromPkgDB(pkgids: pkgids)
+        // not an error: the package may have been removed already
+        for missingPkgId in try pkgIdsMissingFromPkgDB(pkgids) {
+            display.warning("There is no receipt for \(missingPkgId) in the package database; it may already be removed.")
+        }
         if pkgKeys.isEmpty {
             throw MunkiError("No matching pkgs found in database for \(pkgids)")
         }
