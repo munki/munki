@@ -591,3 +591,60 @@ struct catalogOptionTests {
         #expect(isValidCatalogName(options.catalog[0]))
     }
 }
+
+struct diskImageItemPathTests {
+    @Test func itemsInsideTheImageAreAccepted() {
+        for path in ["Foo.app", "Folder/Foo.app", "/Volumes/Foo/Foo.app", "/Foo.app", "a..b/Foo.app", "..hidden/Foo.app", "Foo..app"] {
+            #expect(isPathInsideDiskImage(path), "\(path)")
+        }
+    }
+
+    @Test func aDotDotComponentIsRefused() {
+        for path in ["..", "../Foo.app", "Folder/../../Foo.app", "/Volumes/Foo/../../etc/passwd", "Folder/..", "./../x"] {
+            #expect(!isPathInsideDiskImage(path), "\(path)")
+        }
+    }
+
+    @Test func theItemOptionRefusesDotDot() throws {
+        // (the item option's names: --itemname, --appname, -i and -a)
+        for name in ["--itemname", "--appname", "-i", "-a"] {
+            #expect(throws: (any Error).self, "\(name)") {
+                _ = try DragNDropOptions.parse([name, "../../etc"])
+            }
+        }
+        #expect(throws: (any Error).self) {
+            _ = try DragNDropOptions.parse(["--itemname", "Folder/../../x.app"])
+        }
+        let options = try DragNDropOptions.parse(["--itemname", "Folder/Foo.app"])
+        #expect(options.item == "Folder/Foo.app")
+    }
+
+    @Test func anItemWithDotDotThatGetsPastTheOptionIsStillNotRead() throws {
+        // a "mounted image" with an app inside, and an app outside it that must not be found
+        let scratch = NSTemporaryDirectory() + "item-escape-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        for place in ["mounted", "outside"] {
+            let contents = scratch + "/\(place)/Foo.app/Contents"
+            try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
+            let info: PlistDict = [
+                "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.\(place)", "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+            ]
+            try plistToData(info).write(to: URL(fileURLWithPath: contents + "/Info.plist"))
+        }
+        var options = try PkginfoOptions(
+            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
+            hidden: .parse([])
+        )
+        // the item is what the command line would refuse
+        options.dmg.item = "../outside/Foo.app"
+        #expect(throws: (any Error).self) {
+            _ = try createPkgInfoForDragNDrop(scratch + "/mounted", options: options)
+        }
+        // and a legitimate item works
+        options.dmg.item = "Foo.app"
+        let pkginfo = try createPkgInfoForDragNDrop(scratch + "/mounted", options: options)
+        #expect(pkginfo["name"] as? String == "Foo")
+    }
+}

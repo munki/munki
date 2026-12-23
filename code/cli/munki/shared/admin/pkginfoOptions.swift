@@ -165,10 +165,19 @@ struct DragNDropOptions: ParsableArguments {
     var mode: String? = nil
 
     mutating func validate() throws {
+        if let item, !isPathInsideDiskImage(item) {
+            throw ValidationError("'item' must be the path of an item inside the disk image, and can't contain '..'.")
+        }
         if let mode, !isValidSymbolicMode(mode) {
             throw ValidationError("'mode' is invalid. Please provide a symbolic mode.")
         }
     }
+}
+
+/// Returns true if `path`, an item on a disk image (relative to the image, or starting with the
+/// path where it's mounted), has no ".." component that could take it out of the image.
+func isPathInsideDiskImage(_ path: String) -> Bool {
+    return !path.split(separator: "/", omittingEmptySubsequences: true).contains("..")
 }
 
 /// Returns true if `mode` is a symbolic mode for chmod, like "a+rX" or "o-w,go+rX": one or more

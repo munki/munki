@@ -247,6 +247,10 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
     var dragNDropItem = ""
     var installsitem = PlistDict()
     if let item = options.dmg.item {
+        // (the command line options are checked for this too; this is for anything else that makes options)
+        guard isPathInsideDiskImage(item) else {
+            throw MunkiError("\(item) is not an item inside the disk image: it can't contain '..'")
+        }
         dragNDropItem = item
     } else {
         // no item specified; look for an application at root of mounted dmg
