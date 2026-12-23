@@ -38,26 +38,6 @@ struct MakeCatalogOptions {
     var checkHashes: Bool = false
 }
 
-/// The catalog every pkginfo item is always in
-let ALL_CATALOG_NAME = "all"
-
-/// Returns true if `name` is the name of the "all" catalog, which any case of makes the same
-/// file on a case-insensitive filesystem
-func isAllCatalogName(_ name: String) -> Bool {
-    return name.lowercased() == ALL_CATALOG_NAME
-}
-
-/// Returns true if `name` can be the name of a catalog. A catalog is a file in the catalogs
-/// directory of the repo, so the name must not be empty or only whitespace, contain a "/"
-/// or a control character, or start with "." (which would hide it from the repo's listings,
-/// and which includes "." and "..").
-func isValidCatalogName(_ name: String) -> Bool {
-    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.hasPrefix(".") {
-        return false
-    }
-    return !name.unicodeScalars.contains { $0 == "/" || $0.value < 0x20 || $0.value == 0x7F }
-}
-
 /// Describes the type of a value read from a plist, for messages: "an array", "a string", ...
 func describePlistValue(_ value: Any?) -> String {
     switch value {

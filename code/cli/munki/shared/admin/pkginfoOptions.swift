@@ -336,14 +336,28 @@ struct AdditionalPkginfoOptions: ParsableArguments {
                 throw ValidationError("Version strings must start with a digit!")
             }
         }
+        // a catalog is a file in the repo's catalogs directory, so its name has to work as a file name
+        for name in catalog where !isValidCatalogName(name) {
+            throw ValidationError(invalidCatalogNameMessage(name))
+        }
         if catalog.isEmpty {
             if let defaultCatalog = adminPref("default_catalog") as? String {
+                if !isValidCatalogName(defaultCatalog) {
+                    throw ValidationError(invalidCatalogNameMessage(defaultCatalog) + " (It is the default_catalog preference.)")
+                }
                 catalog.append(defaultCatalog)
             } else {
                 catalog.append("testing")
             }
         }
     }
+}
+
+/// The message for a catalog name that can't be used
+func invalidCatalogNameMessage(_ name: String) -> String {
+    return "\(name.debugDescription) is not a valid catalog name. " +
+        "A catalog name can't be empty or only whitespace, can't contain \"/\" or control characters, " +
+        "and can't start with \".\"."
 }
 
 struct HiddenPkginfoOptions: ParsableArguments {

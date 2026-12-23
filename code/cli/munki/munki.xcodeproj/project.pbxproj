@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0A9B0012FE000010000A181 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
+		C0A9B0012FE000010000A182 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
+		C0A9B0012FE000010000A183 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
+		C0A9B0012FE000010000A184 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
+		C0A9B0012FE000010000A185 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
+		C0A9B0012FE000010000A186 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
 		C0A9B0012FE000010000A162 /* repocleanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A161 /* repocleanTests.swift */; };
 		C0A9B0012FE000010000A152 /* repocleanlib.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A151 /* repocleanlib.swift */; };
 		C0A9B0012FE000010000A153 /* repocleanlib.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A151 /* repocleanlib.swift */; };
@@ -790,6 +796,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C0A9B0012FE000010000A171 /* catalognames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = catalognames.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A161 /* repocleanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = repocleanTests.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A151 /* repocleanlib.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = repocleanlib.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A131 /* makecatalogsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = makecatalogsTests.swift; sourceTree = "<group>"; };
@@ -1159,6 +1166,7 @@
 				C013643E2C2DCA5C008DB215 /* admincommon.swift */,
 				C01CE24A2CA7ADD400542FA1 /* configure.swift */,
 				C013643B2C2DC529008DB215 /* makecatalogslib.swift */,
+				C0A9B0012FE000010000A171 /* catalognames.swift */,
 				C0A9B0012FE000010000A151 /* repocleanlib.swift */,
 				C030A9BA2C3F4CF4007F0B34 /* munkiimportlib.swift */,
 				C030A9C62C41F32E007F0B34 /* munkiimportOptions.swift */,
@@ -2137,6 +2145,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A181 /* catalognames.swift in Sources */,
 				C030A9B82C3DF7DA007F0B34 /* fileutils.swift in Sources */,
 				C0684E432DC580850091E774 /* dmgutils.swift in Sources */,
 				C030A9982C3A2E18007F0B34 /* makepkginfo.swift in Sources */,
@@ -2168,6 +2177,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A182 /* catalognames.swift in Sources */,
 				C030A9D42C41F849007F0B34 /* munkiimportOptions.swift in Sources */,
 				C0D00FBA2C45BCB90021DA9C /* errors.swift in Sources */,
 				C030A9E92C424179007F0B34 /* fileutils.swift in Sources */,
@@ -2324,6 +2334,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A183 /* catalognames.swift in Sources */,
 				C0AD97002F61A0000029A293 /* BlockingApplicationMetadata.swift in Sources */,
 				C0684E9B2DC7E5700091E774 /* manifests.swift in Sources */,
 				C0684E6C2DC73C150091E774 /* plistutils.swift in Sources */,
@@ -2524,6 +2535,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A184 /* catalognames.swift in Sources */,
 				C0011CB92C7F86480004ED70 /* distributednotifications.swift in Sources */,
 				C07A9D9B2C83DDD000D5D4B2 /* installinfo.swift in Sources */,
 				C01364442C2DD1BA008DB215 /* plistutils.swift in Sources */,
@@ -2624,6 +2636,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A185 /* catalognames.swift in Sources */,
 				C07A6FDC2C2CF19600090743 /* cliutils.swift in Sources */,
 				C0D00FA32C457E5F0021DA9C /* fileutils.swift in Sources */,
 				C01364452C2DD1BA008DB215 /* plistutils.swift in Sources */,
@@ -2685,6 +2698,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0A9B0012FE000010000A186 /* catalognames.swift in Sources */,
 				C0A9B0012FE000010000A152 /* repocleanlib.swift in Sources */,
 				C0BF62DC2CEC07710030885D /* RepoFactory.swift in Sources */,
 				C0BF62E02CEC07E00030885D /* versionutils.swift in Sources */,

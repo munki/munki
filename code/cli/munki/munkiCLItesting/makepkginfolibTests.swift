@@ -558,3 +558,36 @@ struct symbolicModeTests {
         #expect(options.mode == "o-w,go+rX")
     }
 }
+
+struct catalogOptionTests {
+    @Test func ordinaryCatalogNamesAreAccepted() throws {
+        let options = try AdditionalPkginfoOptions.parse(["--catalog", "production", "-c", "testing"])
+        #expect(options.catalog == ["production", "testing"])
+    }
+
+    @Test func aCatalogNameThatCantBeAFileNameIsRejected() throws {
+        for name in ["a/b", "../x", ".hidden", "..", "", " "] {
+            #expect(throws: (any Error).self, "\(name.debugDescription)") {
+                _ = try AdditionalPkginfoOptions.parse(["--catalog", name])
+            }
+        }
+    }
+
+    @Test func oneBadNameAmongGoodOnesIsStillRejected() throws {
+        #expect(throws: (any Error).self) {
+            _ = try AdditionalPkginfoOptions.parse(["--catalog", "production", "--catalog", "bad/name", "--catalog", "testing"])
+        }
+    }
+
+    @Test func theMessageNamesTheCatalog() {
+        let message = invalidCatalogNameMessage("a/b")
+        #expect(message.contains("\"a/b\""))
+        #expect(message.contains("not a valid catalog name"))
+    }
+
+    @Test func noCatalogGetsTheDefault() throws {
+        let options = try AdditionalPkginfoOptions.parse([])
+        #expect(options.catalog.count == 1)
+        #expect(isValidCatalogName(options.catalog[0]))
+    }
+}
