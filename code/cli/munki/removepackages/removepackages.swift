@@ -56,7 +56,11 @@ struct RemovePackages: AsyncParsableCommand {
           help: "More verbose output. May be specified multiple times.")
     var verbose: Int
 
-    @Argument
+    @Argument(help: ArgumentHelp(
+        "Identifiers of the packages to remove, like com.example.pkg.",
+        discussion: "Only filesystem items installed by these packages (and not by any other package) are removed. A package that has no receipt on this system produces a warning, not an error.",
+        valueName: "package_id"
+    ))
     var pkgids: [String]
 
     mutating func run() async throws {
