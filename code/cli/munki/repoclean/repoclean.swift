@@ -61,6 +61,10 @@ struct RepoClean: AsyncParsableCommand {
             // asking for version info; we don't need to validate there's a repo URL
             return
         }
+        if keep < 1 {
+            // with 0 or less, even the newest versions of items that no manifest uses would be deleted
+            throw ValidationError("--keep must be at least 1.")
+        }
         // figure out what repo we're working with: we can get a repo URL one of three ways:
         //   - as a file path provided at the command line
         //   - as a --repo_url option

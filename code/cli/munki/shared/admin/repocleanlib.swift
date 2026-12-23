@@ -624,6 +624,11 @@ class RepoCleaner {
     ///  Clean our repo!
     /// Returns false if there was something to delete but we refused to do it.
     func clean() async -> Bool {
+        if options.keep < 1 {
+            // with 0 or less, even the newest versions of items that no manifest uses would be deleted
+            printStderr("ERROR: The number of versions to keep must be at least 1. Not deleting anything.")
+            return false
+        }
         await analyzeManifests()
         await analyzePkgsinfo()
         await findOrphanedPkgs()

@@ -335,3 +335,45 @@ struct repocleanFailedDeleteTests {
         #expect(!repo.exists("pkgs/Foo-2.0.dmg"))
     }
 }
+
+struct repocleanKeepTests {
+    private func repoWithOldVersions() throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        for version in ["1.0", "2.0", "3.0"] {
+            try repo.addFoo(version)
+        }
+        // a manifest that doesn't use Foo, so nothing pins any version (and having no manifests at all
+        // would stop an auto run for another reason)
+        try repo.addManifest("site_default", items: ["Other"])
+        return repo
+    }
+
+    @Test func zeroOrNegativeKeepDeletesNothing() async throws {
+        for keep in [0, -1, -100] {
+            let repo = try repoWithOldVersions()
+            let c = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: keep, repoURL: "scratch"))
+            #expect(await !c.clean(), "keep \(keep)")
+            for version in ["1.0", "2.0", "3.0"] {
+                #expect(repo.exists("pkgsinfo/Foo-\(version).plist") && repo.exists("pkgs/Foo-\(version).dmg"), "keep \(keep)")
+            }
+        }
+    }
+
+    @Test func keepingOneKeepsTheNewestVersion() async throws {
+        let repo = try repoWithOldVersions()
+        try repo.addManifest("site_default", items: ["Foo"])
+        let c = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+        #expect(await c.clean())
+        #expect(repo.exists("pkgsinfo/Foo-3.0.plist") && repo.exists("pkgs/Foo-3.0.dmg"))
+        #expect(!repo.exists("pkgsinfo/Foo-2.0.plist") && !repo.exists("pkgsinfo/Foo-1.0.plist"))
+    }
+
+    @Test func keepingMoreKeepsMore() async throws {
+        let repo = try repoWithOldVersions()
+        try repo.addManifest("site_default", items: ["Foo"])
+        let c = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 2, repoURL: "scratch"))
+        #expect(await c.clean())
+        #expect(repo.exists("pkgsinfo/Foo-3.0.plist") && repo.exists("pkgsinfo/Foo-2.0.plist"))
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+    }
+}
