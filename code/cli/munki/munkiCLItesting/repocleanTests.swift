@@ -227,6 +227,9 @@ struct repocleanUnsafeLocationTests {
         let repo = try ScratchRepo()
         try repo.writeRaw("pkgsinfo/Victim.plist", "x")
         try repo.writeRaw("pkgs/Safe.dmg", "x")
+        // (the pkginfo items have to exist, or they can't be deleted, and then their pkgs are kept)
+        try repo.writeRaw("pkgsinfo/Old.plist", "x")
+        try repo.writeRaw("pkgsinfo/Old2.plist", "x")
         let c = cleaner(repo)
         c.itemsToDelete = [
             ["resource_identifier": "pkgsinfo/Old.plist", "pkg_path": "../pkgsinfo/Victim.plist"],
@@ -249,5 +252,86 @@ struct repocleanUnsafeLocationTests {
         #expect(c.errors.isEmpty)
         #expect(repo.exists("pkgs/apps/Solo-1.0.dmg"))
         #expect(!repo.exists("pkgs/Orphan.dmg"))
+    }
+}
+
+struct repocleanFailedDeleteTests {
+    private func cleaner(_ repo: ScratchRepo) -> RepoCleaner {
+        return RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+    }
+
+    /// Foo 1.0, 2.0 and 3.0 with their installers and a manifest. With keep 1, 1.0 and 2.0 are to be deleted.
+    private func repoWithThreeVersions() throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        for version in ["1.0", "2.0", "3.0"] {
+            try repo.addFoo(version)
+        }
+        try repo.addManifest("site_default", items: ["Foo"])
+        return repo
+    }
+
+    @Test func anInstallerIsKeptWhenItsPkginfoCantBeDeleted() async throws {
+        let repo = try repoWithThreeVersions()
+        repo.failDeletes = ["pkgsinfo/Foo-1.0.plist"]
+        _ = await cleaner(repo).clean()
+        // 1.0's pkginfo is still there, so its installer has to be too
+        #expect(repo.exists("pkgsinfo/Foo-1.0.plist"))
+        #expect(repo.exists("pkgs/Foo-1.0.dmg"))
+        // the others are deleted as usual
+        #expect(!repo.exists("pkgsinfo/Foo-2.0.plist") && !repo.exists("pkgs/Foo-2.0.dmg"))
+        #expect(repo.exists("pkgsinfo/Foo-3.0.plist") && repo.exists("pkgs/Foo-3.0.dmg"))
+    }
+
+    @Test func aSharedInstallerIsKeptWhenAnyPkginfoThatUsesItCantBeDeleted() async throws {
+        let repo = try repoWithThreeVersions()
+        // a second pkginfo for 1.0 that uses the same installer
+        try repo.addFoo("1.0", pkginfoName: "Foo-1.0-copy.plist")
+        // (the copy sorts after Foo-1.0.plist in the listing, so the first is removed before the failure)
+        repo.failDeletes = ["pkgsinfo/Foo-1.0-copy.plist"]
+        _ = await cleaner(repo).clean()
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+        #expect(repo.exists("pkgsinfo/Foo-1.0-copy.plist"))
+        #expect(repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func aSharedInstallerIsKeptWhenTheFailingPkginfoIsRemovedFirst() async throws {
+        let repo = try repoWithThreeVersions()
+        try repo.addFoo("1.0", pkginfoName: "Foo-1.0-copy.plist")
+        repo.failDeletes = ["pkgsinfo/Foo-1.0.plist"]
+        _ = await cleaner(repo).clean()
+        #expect(repo.exists("pkgsinfo/Foo-1.0.plist"))
+        #expect(!repo.exists("pkgsinfo/Foo-1.0-copy.plist"))
+        #expect(repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func anUninstallerIsKeptToo() async throws {
+        let repo = try repoWithThreeVersions()
+        let pkginfo: PlistDict = [
+            "name": "Foo", "version": "0.5", "catalogs": ["production"],
+            "installer_item_location": "Foo-0.5.dmg", "uninstaller_item_location": "Foo-0.5-uninstall.pkg",
+        ]
+        try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Foo-0.5.plist"))
+        try repo.writeRaw("pkgs/Foo-0.5.dmg", "x")
+        try repo.writeRaw("pkgs/Foo-0.5-uninstall.pkg", "x")
+        repo.failDeletes = ["pkgsinfo/Foo-0.5.plist"]
+        _ = await cleaner(repo).clean()
+        #expect(repo.exists("pkgs/Foo-0.5.dmg") && repo.exists("pkgs/Foo-0.5-uninstall.pkg"))
+    }
+
+    @Test func aSharedInstallerIsDeletedOnceWhenAllItsPkginfoAreDeleted() async throws {
+        let repo = try repoWithThreeVersions()
+        try repo.addFoo("1.0", pkginfoName: "Foo-1.0-copy.plist")
+        _ = await cleaner(repo).clean()
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist") && !repo.exists("pkgsinfo/Foo-1.0-copy.plist"))
+        #expect(!repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func aFailedPkgDeleteDoesNotStopTheRest() async throws {
+        let repo = try repoWithThreeVersions()
+        repo.failDeletes = ["pkgs/Foo-1.0.dmg"]
+        _ = await cleaner(repo).clean()
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+        #expect(repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(!repo.exists("pkgs/Foo-2.0.dmg"))
     }
 }

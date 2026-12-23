@@ -504,20 +504,38 @@ class RepoCleaner {
 
     /// Deletes items from the repo
     func deleteItems() async {
-        // remove old pkginfo and referenced pkgs
+        // First remove the old pkginfo items. If one can't be removed, it's still in the repo and
+        // still refers to its installers, so those must not be removed, even if another pkginfo
+        // that is being removed also refers to them (the catalogs would be left with an item
+        // whose installer is gone).
+        var pkgsStillInUse = pkgsToKeep
         for item in itemsToDelete {
+            var removed = false
             if let resourceIdentifier = item["resource_identifier"] as? String {
                 print("Removing \(resourceIdentifier)")
                 do {
                     try await repo.delete(resourceIdentifier)
+                    removed = true
                 } catch {
                     printStderr("Error deleting \(resourceIdentifier): \(error.localizedDescription)")
                 }
             }
+            if !removed {
+                for key in ["pkg_path", "uninstallpkg_path"] {
+                    if let pkgPath = item[key] as? String, !pkgPath.isEmpty {
+                        pkgsStillInUse.insert(pkgPath)
+                    }
+                }
+            }
+        }
+        // then the installers they referred to
+        var removedPkgs = Set<String>()
+        for item in itemsToDelete {
             for key in ["pkg_path", "uninstallpkg_path"] {
                 if let pkgPath = item[key] as? String,
                    !pkgPath.isEmpty,
-                   !pkgsToKeep.contains(pkgPath)
+                   !pkgsStillInUse.contains(pkgPath),
+                   !removedPkgs.contains(pkgPath)
                 {
                     // (analysis doesn't let unsafe locations through; this is the last line of defense
                     // against deleting something that's not in pkgs)
@@ -525,6 +543,7 @@ class RepoCleaner {
                         printStderr("Not deleting unsafe pkg location \(pkgPath.debugDescription)")
                         continue
                     }
+                    removedPkgs.insert(pkgPath)
                     let pkgToRemove = "pkgs/" + pkgPath
                     print("Removing \(pkgToRemove)")
                     do {
