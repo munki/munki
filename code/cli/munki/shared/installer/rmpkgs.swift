@@ -500,7 +500,7 @@ func pkgIdsMissingFromPkgDB(_ pkgids: [String]) throws -> [String] {
     for (index, pkgid) in pkgids.enumerated() {
         try query.bindText(pkgid, position: Int32(index + 1))
     }
-    let knownPkgIds = Set(try firstColumnOfEveryRow(of: query, connection: connection))
+    let knownPkgIds = try Set(firstColumnOfEveryRow(of: query, connection: connection))
     var seen = Set<String>()
     return pkgids.filter { !knownPkgIds.contains($0) && seen.insert($0).inserted }
 }
