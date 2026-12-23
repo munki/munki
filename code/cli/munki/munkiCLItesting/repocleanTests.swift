@@ -584,3 +584,115 @@ struct repocleanManifestPinTests {
         #expect(!result.oneSurvived)
     }
 }
+
+struct repocleanChangedRepoTests {
+    /// Foo 1.0, 2.0 and 3.0 with installers and a manifest that uses Foo. With keep 1, 1.0 and 2.0 are to be deleted.
+    private func repoWithThreeVersions() throws -> ScratchRepo {
+        let repo = try ScratchRepo()
+        for version in ["1.0", "2.0", "3.0"] {
+            try repo.addFoo(version)
+        }
+        try repo.addManifest("site_default", items: ["Foo"])
+        return repo
+    }
+
+    /// Cleans the repo, changing it with `change` after it's analyzed and before it is analyzed again
+    private func clean(_ repo: ScratchRepo, change: @escaping () async throws -> Void) async -> (succeeded: Bool, cleaner: RepoCleaner) {
+        let cleaner = RepoCleaner(repo: repo, options: RepoCleanOptions(auto: true, keep: 1, repoURL: "scratch"))
+        cleaner.beforeReverify = { try? await change() }
+        return (await cleaner.clean(), cleaner)
+    }
+
+    @Test func aRepoThatDidntChangeIsCleanedAsPlanned() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, _) = await clean(repo) {}
+        #expect(succeeded)
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist") && !repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(!repo.exists("pkgsinfo/Foo-2.0.plist") && !repo.exists("pkgs/Foo-2.0.dmg"))
+        #expect(repo.exists("pkgsinfo/Foo-3.0.plist") && repo.exists("pkgs/Foo-3.0.dmg"))
+    }
+
+    @Test func aVersionPinnedInTheMeantimeIsKept() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, _) = await clean(repo) {
+            try repo.addManifest("new_manifest", items: ["Foo-1.0"])
+        }
+        #expect(succeeded)
+        #expect(repo.exists("pkgsinfo/Foo-1.0.plist") && repo.exists("pkgs/Foo-1.0.dmg"))
+        #expect(!repo.exists("pkgsinfo/Foo-2.0.plist") && !repo.exists("pkgs/Foo-2.0.dmg"))
+    }
+
+    @Test func anOrphanThatGetsAPkginfoInTheMeantimeIsKept() async throws {
+        let repo = try repoWithThreeVersions()
+        try repo.writeRaw("pkgs/Uploaded.dmg", "installer")
+        let (succeeded, _) = await clean(repo) {
+            let pkginfo: PlistDict = ["name": "Bar", "version": "1.0", "catalogs": ["production"], "installer_item_location": "Uploaded.dmg"]
+            try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Bar-1.0.plist"))
+        }
+        #expect(succeeded)
+        #expect(repo.exists("pkgs/Uploaded.dmg"))
+        // the rest of the plan went ahead
+        #expect(!repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func anInstallerThatANewPkginfoSharesIsKeptEvenWhenThatPkginfoIsNotDeleted() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, _) = await clean(repo) {
+            // an old version appears that uses Foo 1.0's installer; it's not in the plan we confirmed
+            let pkginfo: PlistDict = ["name": "Foo", "version": "0.5", "catalogs": ["production"], "installer_item_location": "Foo-1.0.dmg"]
+            try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Foo-0.5.plist"))
+        }
+        #expect(succeeded)
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist"))
+        #expect(repo.exists("pkgsinfo/Foo-0.5.plist"))
+        #expect(repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func nothingNewIsDeletedThatWasNotInTheConfirmedPlan() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, _) = await clean(repo) {
+            try repo.writeRaw("pkgs/NewOrphan.dmg", "x")
+            let pkginfo: PlistDict = ["name": "Foo", "version": "0.5", "catalogs": ["production"], "installer_item_location": "Foo-0.5.dmg"]
+            try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Foo-0.5.plist"))
+            try repo.writeRaw("pkgs/Foo-0.5.dmg", "x")
+        }
+        #expect(succeeded)
+        #expect(repo.exists("pkgs/NewOrphan.dmg"))
+        #expect(repo.exists("pkgsinfo/Foo-0.5.plist") && repo.exists("pkgs/Foo-0.5.dmg"))
+    }
+
+    @Test func anItemThatIsGoneInTheMeantimeIsNotAProblem() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, cleaner) = await clean(repo) {
+            try FileManager.default.removeItem(atPath: repo.root + "/pkgsinfo/Foo-2.0.plist")
+            try FileManager.default.removeItem(atPath: repo.root + "/pkgs/Foo-2.0.dmg")
+        }
+        #expect(succeeded)
+        #expect(cleaner.deletionErrors.isEmpty)
+        #expect(!repo.exists("pkgsinfo/Foo-1.0.plist") && !repo.exists("pkgs/Foo-1.0.dmg"))
+    }
+
+    @Test func aProblemFoundTheSecondTimeStopsAllDeletion() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, _) = await clean(repo) {
+            try repo.writeRaw("pkgsinfo/Broken.plist", "this is not a plist")
+        }
+        #expect(!succeeded)
+        for version in ["1.0", "2.0", "3.0"] {
+            #expect(repo.exists("pkgsinfo/Foo-\(version).plist") && repo.exists("pkgs/Foo-\(version).dmg"))
+        }
+    }
+
+    @Test func ifEverythingIsProtectedInTheMeantimeNothingIsDeletedAndCatalogsAreLeftAlone() async throws {
+        let repo = try repoWithThreeVersions()
+        let (succeeded, _) = await clean(repo) {
+            try repo.addManifest("new_manifest", items: ["Foo-1.0", "Foo-2.0"])
+        }
+        #expect(succeeded)
+        for version in ["1.0", "2.0", "3.0"] {
+            #expect(repo.exists("pkgsinfo/Foo-\(version).plist") && repo.exists("pkgs/Foo-\(version).dmg"))
+        }
+        // (nothing was deleted, so the catalogs weren't rebuilt)
+        #expect(repo.catalogFiles().isEmpty)
+    }
+}
