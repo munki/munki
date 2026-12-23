@@ -86,3 +86,59 @@ struct forceInstallAfterDateTests {
         #expect(pkginfo["force_install_after_date"] as? Date == expected)
     }
 }
+
+struct writableDiskImageTests {
+    /// Makes a disk image of the given format holding a small application, in a scratch directory.
+    /// Returns the path to the image, and the scratch directory to clean up.
+    private func makeDiskImage(format: String) throws -> (image: String, scratch: String) {
+        let scratch = NSTemporaryDirectory() + "pkginfo-dmg-" + UUID().uuidString
+        let appContents = scratch + "/source/Foo.app/Contents"
+        try FileManager.default.createDirectory(atPath: appContents, withIntermediateDirectories: true)
+        let info: PlistDict = [
+            "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+        ]
+        try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
+        let image = scratch + "/Foo-\(format).dmg"
+        let result = runCLI("/usr/bin/hdiutil", arguments: [
+            "create", "-srcfolder", scratch + "/source", "-format", format, "-volname", "FooVol", "-ov", image,
+        ])
+        guard result.exitcode == 0 else {
+            throw MunkiError("hdiutil create failed: \(result.error)")
+        }
+        return (image, scratch)
+    }
+
+    private func options(_ hidden: [String] = []) throws -> PkginfoOptions {
+        return try PkginfoOptions(
+            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
+            hidden: .parse(hidden)
+        )
+    }
+
+    @Test func aReadOnlyDiskImageGetsAHash() throws {
+        let (image, scratch) = try makeDiskImage(format: "UDZO")
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(image, options: options())
+        #expect((pkginfo["installer_item_hash"] as? String)?.count == 64)
+        #expect(pkginfo["installer_item_size"] is Int)
+    }
+
+    @Test func aWritableDiskImageGetsNoHashAtAll() throws {
+        let (image, scratch) = try makeDiskImage(format: "UDRW")
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(image, options: options())
+        #expect(pkginfo["installer_item_hash"] == nil)
+        // the rest of the pkginfo is still made
+        #expect(pkginfo["name"] as? String == "Foo")
+        #expect(pkginfo["installer_item_size"] is Int)
+    }
+
+    @Test func aWritableDiskImageGetsNoHashEvenWhenWarningsAreOff() throws {
+        let (image, scratch) = try makeDiskImage(format: "UDRW")
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let pkginfo = try makepkginfo(image, options: options(["--no-print-warnings"]))
+        #expect(pkginfo["installer_item_hash"] == nil)
+    }
+}

@@ -521,9 +521,13 @@ func makepkginfo(_ filepath: String?,
             if pkginfo.isEmpty {
                 throw MunkiError("Could not find a supported installer item in \(installeritem)")
             }
-            if dmgIsWritable(installeritem), options.hidden.printWarnings {
-                printStderr("WARNING: \(installeritem) is a writable disk image. Checksum verification is not supported.")
-                pkginfo["installer_item_hash"] = "N/A"
+            if dmgIsWritable(installeritem) {
+                // A writable image changes whenever it's mounted, so a hash of it would never match
+                // later. Leave it out (a value like "N/A" would just fail clients' integrity checks).
+                pkginfo["installer_item_hash"] = nil
+                if options.hidden.printWarnings {
+                    printStderr("WARNING: \(installeritem) is a writable disk image. Checksum verification is not supported.")
+                }
             }
             // is this a package?
         } else if hasValidPackageExt(installeritem) {
