@@ -140,6 +140,29 @@ func createInstallsItem(_ itempath: String) -> PlistDict {
     return info
 }
 
+/// Makes an "installs" item for each of the paths given with --file that exists.
+/// Returns the items, and the paths that don't exist (which are left out).
+func createInstallsItems(forFiles files: [String]) -> (items: [PlistDict], missing: [String]) {
+    var items = [PlistDict]()
+    var missing = [String]()
+    for var file in files {
+        if file != "/", file.hasSuffix("/") {
+            file.removeLast()
+        }
+        if FileManager.default.fileExists(atPath: file) {
+            items.append(createInstallsItem(file))
+        } else {
+            missing.append(file)
+        }
+    }
+    return (items, missing)
+}
+
+/// The warning for a path given with --file that doesn't exist
+func missingInstallsItemWarning(_ path: String) -> String {
+    return "WARNING: \(path) was given with --file, but it doesn't exist, so it is not in the 'installs' array."
+}
+
 /// Returns names of applications found directly inside a directory
 func applicationsInDirectory(_ dirpath: String) -> [String] {
     guard let contents = try? FileManager.default.contentsOfDirectory(atPath: dirpath) else {
@@ -686,17 +709,9 @@ func makepkginfo(_ filepath: String?,
     }
 
     // process items for installs array
-    var installs = [PlistDict]()
-    for var file in options.installs.file {
-        if file != "/", file.hasSuffix("/") {
-            file.removeLast()
-        }
-        if FileManager.default.fileExists(atPath: file) {
-            let installsItem = createInstallsItem(file)
-            installs.append(installsItem)
-        } else {
-            printStderr("Item \(file) doesn't exist. Skipping.")
-        }
+    let (installs, missingFiles) = createInstallsItems(forFiles: options.installs.file)
+    for file in missingFiles {
+        printStderr(missingInstallsItemWarning(file))
     }
     if !installs.isEmpty {
         pkginfo["installs"] = installs

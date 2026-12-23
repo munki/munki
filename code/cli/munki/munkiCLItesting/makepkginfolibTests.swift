@@ -648,3 +648,103 @@ struct diskImageItemPathTests {
         #expect(pkginfo["name"] as? String == "Foo")
     }
 }
+
+struct supportedArchitecturesTests {
+    private func pkginfo(arguments: [String]) throws -> PlistDict {
+        let options = try PkginfoOptions(
+            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+            force: .parse([]), installs: .parse([]), type: .parse([]),
+            other: .parse(arguments), hidden: .parse([])
+        )
+        return try makepkginfo(nil, options: options)
+    }
+
+    @Test func eachArchitectureIsWrittenOnce() throws {
+        let result = try pkginfo(arguments: ["--arch", "arm64", "--arch", "arm64"])
+        #expect(result["supported_architectures"] as? [String] == ["arm64"])
+    }
+
+    @Test func orderIsKeptWhenThereAreDuplicates() throws {
+        let first = try pkginfo(arguments: ["--arch", "x86_64", "--arch", "arm64", "--arch", "x86_64", "--arch", "arm64"])
+        #expect(first["supported_architectures"] as? [String] == ["x86_64", "arm64"])
+        let second = try pkginfo(arguments: ["--arch", "arm64", "--arch", "x86_64", "--arch", "arm64"])
+        #expect(second["supported_architectures"] as? [String] == ["arm64", "x86_64"])
+    }
+
+    @Test func differentSpellingsOfTheOptionCountAsTheSame() throws {
+        let result = try pkginfo(arguments: ["--arch", "arm64", "--supported_architecture", "arm64", "--supported-architecture", "arm64"])
+        #expect(result["supported_architectures"] as? [String] == ["arm64"])
+    }
+
+    @Test func noArchitectureMeansNoKey() throws {
+        #expect(try pkginfo(arguments: [])["supported_architectures"] == nil)
+    }
+
+    @Test func nothingIsPrintedAboutDuplicates() throws {
+        // (it's silent on purpose; the result is the same as if each had been given once)
+        let once = try pkginfo(arguments: ["--arch", "arm64", "--arch", "x86_64"])
+        let twice = try pkginfo(arguments: ["--arch", "arm64", "--arch", "x86_64", "--arch", "arm64", "--arch", "x86_64"])
+        #expect(once["supported_architectures"] as? [String] == twice["supported_architectures"] as? [String])
+    }
+}
+
+struct missingInstallsFileTests {
+    private func scratchDirectory() throws -> String {
+        let dir = NSTemporaryDirectory() + "installs-files-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func filesThatExistGetItemsAndMissingOnesAreReported() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/there"))
+        let (items, missing) = createInstallsItems(forFiles: [dir + "/there", dir + "/not-there", dir + "/also/not-there"])
+        #expect(items.count == 1)
+        #expect(items.first?["path"] as? String == dir + "/there")
+        #expect(missing == [dir + "/not-there", dir + "/also/not-there"])
+    }
+
+    @Test func aTrailingSlashIsIgnoredWhenLookingForAFolder() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/folder", withIntermediateDirectories: true)
+        let (items, missing) = createInstallsItems(forFiles: [dir + "/folder/", dir + "/nope/"])
+        #expect(items.first?["path"] as? String == dir + "/folder")
+        // (reported without the slash, the way the item would have been recorded)
+        #expect(missing == [dir + "/nope"])
+    }
+
+    @Test func nothingMissingMeansNothingReported() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("x".utf8).write(to: URL(fileURLWithPath: dir + "/a"))
+        let (items, missing) = createInstallsItems(forFiles: [dir + "/a"])
+        #expect(items.count == 1)
+        #expect(missing.isEmpty)
+        #expect(createInstallsItems(forFiles: []).items.isEmpty)
+    }
+
+    @Test func theWarningNamesThePathAndSaysItIsLeftOut() {
+        let warning = missingInstallsItemWarning("/Applications/Missing.app")
+        #expect(warning.hasPrefix("WARNING: "))
+        #expect(warning.contains("/Applications/Missing.app"))
+        #expect(warning.contains("--file"))
+        #expect(warning.contains("not in the 'installs' array"))
+    }
+
+    @Test func makepkginfoLeavesAMissingItemOutOfTheInstallsArray() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/there"))
+        let options = try PkginfoOptions(
+            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+            force: .parse([]), installs: .parse(["--file", dir + "/there", "--file", dir + "/missing"]),
+            type: .parse(["--nopkg"]), other: .parse([]), hidden: .parse([])
+        )
+        let pkginfo = try makepkginfo(nil, options: options)
+        let installs = pkginfo["installs"] as? [PlistDict] ?? []
+        #expect(installs.count == 1)
+        #expect(installs.first?["path"] as? String == dir + "/there")
+    }
+}
