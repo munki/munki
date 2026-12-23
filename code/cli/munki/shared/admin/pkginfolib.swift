@@ -125,7 +125,13 @@ func createInstallsItem(_ itempath: String) -> PlistDict {
         // or just a simple file or directory
         info["type"] = "file"
         if pathIsRegularFile(itempath) || pathIsSymlink(itempath) {
-            info["md5checksum"] = md5hash(file: itempath)
+            if let checksum = md5hash(file: itempath) {
+                info["md5checksum"] = checksum
+            } else if !pathIsDirectory(itempath, followSymlinks: true) {
+                // (leaving the key out; an empty checksum would never match, and the item would
+                // always look different from what's installed)
+                printStderr("WARNING: Could not read \(itempath) to get its checksum. The 'installs' item will only check that it exists.")
+            }
         }
     }
     if !info.isEmpty {

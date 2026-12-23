@@ -64,9 +64,10 @@ func sha256hash(file: String) -> String? {
     return digest.compactMap { String(format: "%02x", $0) }.joined()
 }
 
-func md5hash(file: String) -> String {
+/// Returns the md5 hash of the file at `file`, or nil if the file can't be opened (or is a directory)
+func md5hash(file: String) -> String? {
     guard let handle = FileHandle(forReadingAtPath: file) else {
-        return ""
+        return nil
     }
     defer { handle.closeFile() }
     var hasher = Insecure.MD5()

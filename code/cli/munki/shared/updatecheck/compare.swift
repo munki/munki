@@ -232,7 +232,11 @@ func filesystemItemStatus(_ item: PlistDict) throws -> MunkiComparisonResult {
         display.debug2("\tExists.")
         if let expectedChecksum = item["md5checksum"] as? String {
             display.debug2("Comparing checksums...")
-            let onDiskChecksum = md5hash(file: filepath)
+            guard let onDiskChecksum = md5hash(file: filepath) else {
+                // we can't tell, so it's not the item we expect
+                display.debug2("Could not read \(filepath) to get its checksum.")
+                return .different
+            }
             if onDiskChecksum == expectedChecksum {
                 display.debug2("Checksums match.")
                 return .same

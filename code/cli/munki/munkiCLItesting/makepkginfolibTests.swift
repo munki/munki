@@ -427,3 +427,99 @@ struct diskImageProblemsTests {
         #expect(diskImageIsMounted(image))
     }
 }
+
+struct md5ChecksumTests {
+    private func scratchDirectory() throws -> String {
+        let dir = NSTemporaryDirectory() + "md5-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Makes the file unreadable, and returns false if that makes no difference (as it doesn't to root)
+    private func makeUnreadable(_ path: String) -> Bool {
+        chmod(path, 0)
+        return FileManager.default.contents(atPath: path) == nil
+    }
+
+    // MARK: md5hash(file:)
+
+    @Test func hashOfAFile() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/abc"))
+        try Data().write(to: URL(fileURLWithPath: dir + "/empty"))
+        #expect(md5hash(file: dir + "/abc") == "900150983cd24fb0d6963f7d28e17f72")
+        #expect(md5hash(file: dir + "/empty") == "d41d8cd98f00b204e9800998ecf8427e")
+    }
+
+    @Test func thereIsNoHashOfSomethingThatCantBeRead() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(md5hash(file: dir + "/missing") == nil)
+        #expect(md5hash(file: dir) == nil)
+        try FileManager.default.createSymbolicLink(atPath: dir + "/dangling", withDestinationPath: dir + "/nowhere")
+        #expect(md5hash(file: dir + "/dangling") == nil)
+    }
+
+    // MARK: installs items
+
+    @Test func aFileGetsItsChecksum() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/thing"))
+        let item = createInstallsItem(dir + "/thing")
+        #expect(item["type"] as? String == "file")
+        #expect(item["md5checksum"] as? String == "900150983cd24fb0d6963f7d28e17f72")
+    }
+
+    @Test func aFileThatCantBeReadGetsNoChecksumNotAnEmptyOne() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/locked"))
+        guard makeUnreadable(dir + "/locked") else { return } // (running as root)
+        let item = createInstallsItem(dir + "/locked")
+        #expect(item["type"] as? String == "file")
+        #expect(item["path"] as? String == dir + "/locked")
+        #expect(item["md5checksum"] == nil)
+    }
+
+    @Test func aDanglingSymlinkGetsNoChecksumNotAnEmptyOne() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createSymbolicLink(atPath: dir + "/dangling", withDestinationPath: dir + "/nowhere")
+        let item = createInstallsItem(dir + "/dangling")
+        #expect(item["md5checksum"] == nil)
+    }
+
+    @Test func aDirectoryOrALinkToOneGetsNoChecksum() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/folder", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: dir + "/link", withDestinationPath: dir + "/folder")
+        #expect(createInstallsItem(dir + "/folder")["md5checksum"] == nil)
+        #expect(createInstallsItem(dir + "/link")["md5checksum"] == nil)
+    }
+
+    // MARK: what clients do with them
+
+    @Test func theClientComparesTheChecksum() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/thing"))
+        let path = dir + "/thing"
+        #expect(try filesystemItemStatus(["path": path, "md5checksum": "900150983cd24fb0d6963f7d28e17f72"]) == .same)
+        #expect(try filesystemItemStatus(["path": path, "md5checksum": "0123456789abcdef0123456789abcdef"]) == .different)
+        #expect(try filesystemItemStatus(["path": path]) == .same)
+        #expect(try filesystemItemStatus(["path": dir + "/missing", "md5checksum": "900150983cd24fb0d6963f7d28e17f72"]) == .notPresent)
+    }
+
+    @Test func aFileTheClientCantReadIsNeverTheSameAsAnyChecksumEvenAnEmptyOne() throws {
+        let dir = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("abc".utf8).write(to: URL(fileURLWithPath: dir + "/locked"))
+        guard makeUnreadable(dir + "/locked") else { return } // (running as root)
+        // (an empty checksum is what older versions of makepkginfo could write for a file they couldn't read)
+        #expect(try filesystemItemStatus(["path": dir + "/locked", "md5checksum": ""]) == .different)
+        #expect(try filesystemItemStatus(["path": dir + "/locked", "md5checksum": "900150983cd24fb0d6963f7d28e17f72"]) == .different)
+    }
+}
