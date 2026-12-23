@@ -762,7 +762,9 @@ func makepkginfo(_ filepath: String?,
         pkginfo["maximum_os_version"] = maximumOSVersion
     }
     if !options.other.supportedArchitectures.isEmpty {
-        let rawValues = options.other.supportedArchitectures.map(\.rawValue)
+        // (each architecture once, in the order given, even if it was specified more than once)
+        var seen = Set<SupportedArchitecture>()
+        let rawValues = options.other.supportedArchitectures.filter { seen.insert($0).inserted }.map(\.rawValue)
         pkginfo["supported_architectures"] = rawValues
     }
     if let forceInstallAfterDate = options.force.forceInstallAfterDate,
