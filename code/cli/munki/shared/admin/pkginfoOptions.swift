@@ -226,11 +226,34 @@ struct ApplePackageOptions: ParsableArguments {
     }
 
     mutating func validate() throws {
-        // each element of installerEnvironment should translate to one dict element
-        if installerEnvironment.count != installerEnvironmentDict.keys.count {
-            throw ValidationError("'installer-environment' values must take the form of 'key=value', and 'key' may not be repeated.")
+        if let problem = installerEnvironmentProblem(installerEnvironment) {
+            throw ValidationError(problem)
         }
     }
+}
+
+/// Returns a description of what's wrong with the --installer_environment values given, or nil if
+/// they're all fine. Each should be "key=value": the key can't be empty or contain whitespace or
+/// control characters (the value can be anything, including empty), and a key can't be given twice.
+func installerEnvironmentProblem(_ entries: [String]) -> String? {
+    var keys = Set<String>()
+    for entry in entries {
+        let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else {
+            return "'installer-environment' values must take the form of 'key=value', but \(entry.debugDescription) does not."
+        }
+        let key = String(parts[0])
+        if key.isEmpty {
+            return "'installer-environment' keys can't be empty, but \(entry.debugDescription) has no key."
+        }
+        if key.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || $0.value < 0x20 || $0.value == 0x7F }) {
+            return "'installer-environment' keys can't contain whitespace or control characters, but \(key.debugDescription) does."
+        }
+        if !keys.insert(key).inserted {
+            return "'installer-environment' keys may not be repeated, but \(key.debugDescription) is."
+        }
+    }
+    return nil
 }
 
 /// Forced/Unattended (install) options

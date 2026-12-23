@@ -748,3 +748,50 @@ struct missingInstallsFileTests {
         #expect(installs.first?["path"] as? String == dir + "/there")
     }
 }
+
+struct installerEnvironmentTests {
+    @Test func goodEntriesAreAccepted() {
+        #expect(installerEnvironmentProblem([]) == nil)
+        #expect(installerEnvironmentProblem(["USER=CURRENT_CONSOLE_USER"]) == nil)
+        #expect(installerEnvironmentProblem(["A=1", "B=two words", "C="]) == nil)
+        // only the first "=" splits the entry
+        #expect(installerEnvironmentProblem(["FLAGS=-a=b"]) == nil)
+    }
+
+    @Test func anEntryWithoutAnEqualsSignIsAProblem() {
+        #expect(installerEnvironmentProblem(["FOO"])?.contains("key=value") == true)
+        #expect(installerEnvironmentProblem(["A=1", "FOO"]) != nil)
+    }
+
+    @Test func anEmptyKeyIsAProblem() {
+        #expect(installerEnvironmentProblem(["=value"])?.contains("can't be empty") == true)
+        #expect(installerEnvironmentProblem(["="])?.contains("can't be empty") == true)
+        #expect(installerEnvironmentProblem(["A=1", "=2"]) != nil)
+    }
+
+    @Test func aKeyWithWhitespaceOrControlCharactersIsAProblem() {
+        for entry in ["MY VAR=1", " A=1", "A\t=1", "A\nB=1", "A\u{0}B=1"] {
+            #expect(installerEnvironmentProblem([entry])?.contains("whitespace or control") == true, "\(entry.debugDescription)")
+        }
+    }
+
+    @Test func aRepeatedKeyIsAProblemEvenWithDifferentValues() {
+        #expect(installerEnvironmentProblem(["A=1", "A=2"])?.contains("repeated") == true)
+        #expect(installerEnvironmentProblem(["A=1", "B=2", "A=1"]) != nil)
+        // keys that differ in case are different keys
+        #expect(installerEnvironmentProblem(["a=1", "A=2"]) == nil)
+    }
+
+    @Test func theOptionRefusesWhatIsWrongWithIt() throws {
+        for argument in ["=value", "FOO", "MY VAR=1"] {
+            #expect(throws: (any Error).self, "\(argument)") {
+                _ = try ApplePackageOptions.parse(["--installer-environment", argument])
+            }
+        }
+        #expect(throws: (any Error).self) {
+            _ = try ApplePackageOptions.parse(["-E", "A=1", "-E", "A=2"])
+        }
+        let options = try ApplePackageOptions.parse(["-E", "USER=CURRENT_CONSOLE_USER", "--installer_environment", "B=2"])
+        #expect(options.installerEnvironmentDict == ["USER": "CURRENT_CONSOLE_USER", "B": "2"])
+    }
+}
