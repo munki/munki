@@ -523,3 +523,38 @@ struct md5ChecksumTests {
         #expect(try filesystemItemStatus(["path": dir + "/locked", "md5checksum": "900150983cd24fb0d6963f7d28e17f72"]) == .different)
     }
 }
+
+struct symbolicModeTests {
+    @Test func symbolicModesAreValid() {
+        for mode in ["a+rX", "u=rwx", "go-w", "u=rwx,go=rx", "o-w,go+rX", "a=rx", "g=u", "u+s", "a+rwxXst", "u=rwx+s", "ug=rw"] {
+            #expect(isValidSymbolicMode(mode), "\(mode)")
+        }
+    }
+
+    @Test func theDefaultModeTheClientUsesIsValid() {
+        #expect(isValidSymbolicMode("o-w,go+rX"))
+    }
+
+    @Test func anythingElseIsNotValidEvenIfPartOfItLooksLikeAMode() {
+        let invalid = [
+            "", "755", "rwx", "+x", "u", "u=", "=rwx",
+            "a+rX junk", "junk a+rX", "a+rX;rm -rf /", "a+rX\n", " a+rX", "a+rX ",
+            "-R", "--reference=/etc/passwd", "a+rX,", ",a+rX", "a+rX,,go-w", "a+rX,junk",
+            "u+r,x", "a+rX\u{0}",
+        ]
+        for mode in invalid {
+            #expect(!isValidSymbolicMode(mode), "\(mode.debugDescription)")
+        }
+    }
+
+    @Test func theOptionRejectsAnInvalidMode() throws {
+        #expect(throws: (any Error).self) {
+            _ = try DragNDropOptions.parse(["--mode", "a+rX junk"])
+        }
+        #expect(throws: (any Error).self) {
+            _ = try DragNDropOptions.parse(["--mode", "755"])
+        }
+        let options = try DragNDropOptions.parse(["--mode", "o-w,go+rX"])
+        #expect(options.mode == "o-w,go+rX")
+    }
+}

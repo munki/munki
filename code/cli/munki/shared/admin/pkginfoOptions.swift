@@ -165,12 +165,18 @@ struct DragNDropOptions: ParsableArguments {
     var mode: String? = nil
 
     mutating func validate() throws {
-        if let mode {
-            guard mode.range(
-                of: "[augo]+[=+-][rstwxXugo]+", options: .regularExpression
-            ) != nil else { throw ValidationError("'mode' is invalid. Please provide a symbolic mode.") }
+        if let mode, !isValidSymbolicMode(mode) {
+            throw ValidationError("'mode' is invalid. Please provide a symbolic mode.")
         }
     }
+}
+
+/// Returns true if `mode` is a symbolic mode for chmod, like "a+rX" or "o-w,go+rX": one or more
+/// clauses separated by commas, each with who it applies to (u, g, o, a), then one or more operators (=, +, -) each
+/// followed by permissions. All of `mode` must match; it ends up as an argument to chmod.
+func isValidSymbolicMode(_ mode: String) -> Bool {
+    let clause = "[augo]+([=+-][rstwxXugo]+)+"
+    return mode.range(of: "^\(clause)(,\(clause))*$", options: .regularExpression) != nil
 }
 
 /// Apple package specific options
