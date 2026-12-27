@@ -138,3 +138,26 @@ struct discardPrecachedItemsTests {
         }
     }
 }
+
+struct downloadCacheItemsToKeepTests {
+    @Test func itemsStillNeededAreKept() {
+        let info: PlistDict = [
+            "managed_installs": [["name": "A", "installer_item": "A.pkg"]],
+            "removals": [["name": "B", "uninstaller_item": "B.pkg"], ["name": "C"]],
+            "optional_installs": [
+                ["name": "D", "precache": true, "installer_item_location": "apps/D.pkg"],
+                ["name": "E", "installer_item_location": "apps/E.pkg"],
+            ],
+        ]
+        #expect(downloadCacheItemsToKeep(info) == ["A.pkg", "B.pkg", "D.pkg"])
+    }
+
+    /// An item that failed to download has a partial_installer_item, and no installer_item
+    @Test func partialDownloadsOfProblemItemsAreKept() {
+        let info: PlistDict = ["problem_items": [
+            ["name": "A", "partial_installer_item": "A.pkg"],
+            ["name": "B", "note": "Integrity check failed"],
+        ]]
+        #expect(downloadCacheItemsToKeep(info) == ["A.pkg"])
+    }
+}
