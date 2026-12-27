@@ -332,3 +332,33 @@ struct getVersionStringTests {
         #expect(getVersionString(plist: plist1, key: "RandomVersionKey") == "7.8.9")
     }
 }
+
+struct cancelledInstallTests {
+    /// Only -128 means the user cancelled; success and real failures do not
+    @Test func onlyCancelExitCodeIsCancelled() {
+        #expect(wasCancelled(-128) == true)
+        for retcode in [0, 1, 128, -1, -99] {
+            #expect(wasCancelled(retcode) == false)
+        }
+    }
+
+    /// A cancelled install never needs a restart, whatever the package or pkginfo says
+    @Test func cancelNeverNeedsRestart() {
+        for pkg in [true, false] {
+            for pkginfo in [true, false] {
+                #expect(restartNeededAfterInstall(
+                    retcode: -128, pkgNeedsRestart: pkg, pkginfoNeedsRestart: pkginfo
+                ) == false)
+            }
+        }
+    }
+
+    /// Successes and real failures need a restart if either the package or the pkginfo asks for one
+    @Test func successAndFailureHonorRestartAction() {
+        for retcode in [0, 1, -1, -99] {
+            #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: false, pkginfoNeedsRestart: false) == false)
+            #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: true, pkginfoNeedsRestart: false) == true)
+            #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: false, pkginfoNeedsRestart: true) == true)
+        }
+    }
+}

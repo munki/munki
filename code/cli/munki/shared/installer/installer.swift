@@ -184,7 +184,9 @@ func handleApplePackageInstall(pkginfo: PlistDict, itemPath: String, isUninstall
             // pkg found at the root of the mountpoint
             // (hopefully there's only one)
             let (retcode, needToRestart) = await installFromDirectory(mountpoint, options: pkginfo)
-            return (retcode, needToRestart || pkginfoRestartRequired)
+            return (retcode, restartNeededAfterInstall(
+                retcode: retcode, pkgNeedsRestart: needToRestart, pkginfoNeedsRestart: pkginfoRestartRequired
+            ))
         }
     } else if hasValidPackageExt(itemPath) {
         let (retcode, needToRestart) = await install(itemPath, options: pkginfo)
@@ -348,6 +350,14 @@ func installWithInstallInfo(
         display.majorStatus("Installing \(displayName) (\(itemIndex) of \(installList.count))")
         let (retcode, restartNeededForThisItem) = await installItem(item)
         restartFlag = restartFlag || restartNeededForThisItem
+
+        if wasCancelled(retcode) {
+            // nothing was installed, so this item is still pending. Don't add it to
+            // InstallResults, where any non-zero status is treated as an install error
+            skippedInstalls.append(item)
+            munkiLog("Install of \(displayName)-\(versionToInstall): CANCELLED", logFile: "Install.log")
+            continue
+        }
 
         // if install was successful and this is a SelfService OnDemand install
         // remove the item from the SelfServeManifest's managed_installs
@@ -651,6 +661,14 @@ func processRemovals(
         display.majorStatus("Removing \(displayName) (\(index) of \(removalList.count))")
         let (retcode, restartForThisItem) = await uninstallItem(item)
         restartFlag = restartFlag || restartForThisItem
+
+        if wasCancelled(retcode) {
+            // nothing was removed, so this item is still pending. Don't add it to
+            // RemovalResults, where any non-zero status is treated as a removal error
+            skippedRemovals.append(item)
+            munkiLog("Removal of \(displayName): CANCELLED", logFile: "Install.log")
+            continue
+        }
 
         // log removal success/failure
         if retcode == 0 {
