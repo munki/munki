@@ -292,7 +292,12 @@ func getBundlePackageInfo(_ pkgpath: String) -> PlistDict {
 /// Extracts product version from a Distribution file
 func getProductVersionFromDist(_ filepath: String) -> String {
     guard let data = NSData(contentsOfFile: filepath) else { return "" }
-    guard let doc = try? XMLDocument(data: data as Data, options: []) else { return "" }
+    return getProductVersionFromDist(data: data as Data)
+}
+
+/// Gets the product version from the contents of a Distribution file
+func getProductVersionFromDist(data: Data) -> String {
+    guard let doc = try? XMLDocument(data: data, options: []) else { return "" }
     guard let products = try? doc.nodes(forXPath: "//product") else { return "" }
     if products.isEmpty { return "" }
     guard let product = products.first as? XMLElement else { return "" }
@@ -303,7 +308,12 @@ func getProductVersionFromDist(_ filepath: String) -> String {
 /// Attempts to get a minimum os version
 func getMinOSVersFromDist(_ filepath: String) -> String {
     guard let data = NSData(contentsOfFile: filepath) else { return "" }
-    guard let doc = try? XMLDocument(data: data as Data, options: []) else { return "" }
+    return getMinOSVersFromDist(data: data as Data)
+}
+
+/// Attempts to get a minimum os version from the contents of a Distribution file
+func getMinOSVersFromDist(data: Data) -> String {
+    guard let doc = try? XMLDocument(data: data, options: []) else { return "" }
     guard let volumeChecks = try? doc.nodes(forXPath: "//volume-check") else { return "" }
     if volumeChecks.isEmpty { return "" }
     guard let allowedOSVersions = try? volumeChecks.first?.nodes(forXPath: "child::allowed-os-versions") else { return "" }
@@ -331,7 +341,12 @@ func getMinOSVersFromDist(_ filepath: String) -> String {
 // http://s.sudre.free.fr/Stuff/Ivanhoe/FLAT.html has some
 func receiptFromPackageInfoFile(_ filepath: String) -> PlistDict? {
     guard let data = NSData(contentsOfFile: filepath) else { return PlistDict() }
-    guard let doc = try? XMLDocument(data: data as Data, options: []) else { return PlistDict() }
+    return receiptFromPackageInfo(data: data as Data)
+}
+
+/// Parses the contents of a PackageInfo file and returns a package receipt
+func receiptFromPackageInfo(data: Data) -> PlistDict? {
+    guard let doc = try? XMLDocument(data: data, options: []) else { return PlistDict() }
     guard let nodes = try? doc.nodes(forXPath: "//pkg-info") else { return PlistDict() }
     for node in nodes {
         guard let element = node as? XMLElement else { continue }
@@ -388,12 +403,17 @@ func partialFileURLToRelativePath(_ partialURL: String) -> String {
 
 /// Parses a package Distribution file and returns a list of package receipts
 func receiptsFromDistFile(_ filepath: String) -> [PlistDict] {
+    guard let data = NSData(contentsOfFile: filepath) else { return [PlistDict]() }
+    return receiptsFromDist(data: data as Data)
+}
+
+/// Parses the contents of a Distribution file and returns a list of package receipts
+func receiptsFromDist(data: Data) -> [PlistDict] {
     /* https://developer.apple.com/library/archive/documentation/DeveloperTools/Reference/DistributionDefinitionRef/Chapters/Distribution_XML_Ref.html
      */
     var info = [PlistDict]()
     var pkgrefDict = [String: PlistDict]()
-    guard let data = NSData(contentsOfFile: filepath) else { return info }
-    guard let doc = try? XMLDocument(data: data as Data, options: []) else {
+    guard let doc = try? XMLDocument(data: data, options: []) else {
         return info
     }
     guard let nodes = try? doc.nodes(forXPath: "//pkg-ref") else {
@@ -442,6 +462,59 @@ func receiptsFromDistFile(_ filepath: String) -> [PlistDict] {
 
 // MARK: flat pkg methods
 
+/// A flat installer package whose members can be listed and read by name.
+///
+/// XarToolPackage, which runs /usr/bin/xar, is the only implementation so far.
+protocol FlatPackage {
+    /// Paths of all members, parents before their children, in the order `xar -tf` lists them.
+    func listing() throws -> [String]
+    /// Contents of one member.
+    func read(_ path: String) throws -> Data
+}
+
+/// Reads a flat package with /usr/bin/xar.
+final class XarToolPackage: FlatPackage {
+    private let path: String
+
+    init(path: String) {
+        self.path = getAbsolutePath(path)
+    }
+
+    func listing() throws -> [String] {
+        let results = runCLI("/usr/bin/xar", arguments: ["-tf", path])
+        guard results.exitcode == 0 else { throw MunkiError(results.error) }
+        return results.output.components(separatedBy: .newlines)
+    }
+
+    func read(_ entry: String) throws -> Data {
+        // xar extracts relative to the working directory, so extract into a scratch directory we chdir into
+        guard let tmpDir = TempDir.shared.makeTempDir() else { throw MunkiError("could not create a temporary directory") }
+        let filemanager = FileManager.default
+        let cwd = filemanager.currentDirectoryPath
+        filemanager.changeCurrentDirectoryPath(tmpDir)
+        defer {
+            filemanager.changeCurrentDirectoryPath(cwd)
+            try? filemanager.removeItem(atPath: tmpDir)
+        }
+        let results = runCLI("/usr/bin/xar", arguments: ["-xf", path, entry])
+        guard results.exitcode == 0 else { throw MunkiError(results.error) }
+        let extracted = getAbsolutePath((tmpDir as NSString).appendingPathComponent(entry))
+        guard let data = FileManager.default.contents(atPath: extracted) else {
+            throw MunkiError("could not read \(entry) after extracting it")
+        }
+        return data
+    }
+}
+
+/// Opens a flat package with the implementation for this platform.
+func openFlatPackage(_ pkgpath: String) throws -> FlatPackage {
+    #if os(macOS)
+        return XarToolPackage(path: pkgpath)
+    #else
+        throw MunkiError("Reading flat packages is not supported on this platform")
+    #endif
+}
+
 /// Returns info for a flat package, including receipts array
 func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
     var info = PlistDict()
@@ -449,28 +522,22 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
     var productVersion = ""
     var minimumOSVersion = ""
 
-    // get the absolute path to the pkg because we need to do a chdir later
-    let absolutePkgPath = getAbsolutePath(pkgpath)
-    // make a tmp dir to expand the flat package into
-    guard let pkgTmpDir = TempDir.shared.makeTempDir() else { return info }
-    // record our current working dir
-    let filemanager = FileManager.default
-    let cwd = filemanager.currentDirectoryPath
-    // change into our tmpdir so we can use xar to unarchive the flat package
-    filemanager.changeCurrentDirectoryPath(pkgTmpDir)
-    // Get the TOC of the flat pkg so we can search it later
-    let tocResults = runCLI("/usr/bin/xar", arguments: ["-tf", absolutePkgPath])
-    if tocResults.exitcode == 0 {
-        let tocEntries = tocResults.output.components(separatedBy: .newlines)
+    // Get the table of contents of the flat pkg so we can search it later
+    var package: FlatPackage?
+    var tocEntries = [String]()
+    do {
+        let opened = try openFlatPackage(pkgpath)
+        tocEntries = try opened.listing()
+        package = opened
+    } catch {
+        printStderr("WARNING: An error occurred while getting table of contents for \(pkgpath): \(error)")
+    }
+    if let package {
         for tocEntry in tocEntries {
             if tocEntry.hasSuffix("PackageInfo") {
-                let extractResults = runCLI(
-                    "/usr/bin/xar", arguments: ["-xf", absolutePkgPath, tocEntry]
-                )
-                if extractResults.exitcode == 0 {
-                    let packageInfoPath = getAbsolutePath(
-                        (pkgTmpDir as NSString).appendingPathComponent(tocEntry))
-                    if let receipt = receiptFromPackageInfoFile(packageInfoPath) {
+                do {
+                    let data = try package.read(tocEntry)
+                    if let receipt = receiptFromPackageInfo(data: data) {
                         // no installed_size means no payload
                         // payload-free pkgs don't actually record a receipt
                         if receipt["installed_size"] != nil {
@@ -483,30 +550,24 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
                             }
                         }
                     }
-                } else {
-                    printStderr(
-                        "WARNING: An error occurred while extracting \(tocEntry): \(tocResults.error)")
+                } catch {
+                    printStderr("WARNING: An error occurred while extracting \(tocEntry): \(error)")
                 }
             }
         }
         // now get data from a Distribution file
         for tocEntry in tocEntries {
             if tocEntry.hasSuffix("Distribution") {
-                let extractResults = runCLI(
-                    "/usr/bin/xar", arguments: ["-xf", absolutePkgPath, tocEntry]
-                )
-                if extractResults.exitcode == 0 {
-                    let distributionPath = getAbsolutePath(
-                        (pkgTmpDir as NSString).appendingPathComponent(tocEntry))
-                    productVersion = getProductVersionFromDist(distributionPath)
-                    minimumOSVersion = getMinOSVersFromDist(distributionPath)
+                do {
+                    let data = try package.read(tocEntry)
+                    productVersion = getProductVersionFromDist(data: data)
+                    minimumOSVersion = getMinOSVersFromDist(data: data)
                     if receiptarray.isEmpty {
-                        receiptarray = receiptsFromDistFile(distributionPath)
+                        receiptarray = receiptsFromDist(data: data)
                     }
                     break
-                } else {
-                    printStderr(
-                        "WARNING: An error occurred while extracting \(tocEntry): \(tocResults.error)")
+                } catch {
+                    printStderr("WARNING: An error occurred while extracting \(tocEntry): \(error)")
                 }
             }
         }
@@ -514,13 +575,7 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
         if receiptarray.isEmpty {
             printStderr("WARNING: No receipts found in Distribution or PackageInfo files within the package.")
         }
-    } else {
-        printStderr("WARNING: An error occurred while getting table of contents for \(pkgpath): \(tocResults.error)")
     }
-    // change back to original working dir
-    filemanager.changeCurrentDirectoryPath(cwd)
-    // clean up tmpdir
-    try? filemanager.removeItem(atPath: pkgTmpDir)
     if !receiptarray.isEmpty {
         info["receipts"] = receiptarray
     }
