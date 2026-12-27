@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0A9B0012FE000010000A1A2 /* pendingitemsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A1A1 /* pendingitemsTests.swift */; };
 		C0A9B0012FE000010000A181 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
 		C0A9B0012FE000010000A182 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
 		C0A9B0012FE000010000A183 /* catalognames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A9B0012FE000010000A171 /* catalognames.swift */; };
@@ -796,6 +797,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C0A9B0012FE000010000A1A1 /* pendingitemsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = pendingitemsTests.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A171 /* catalognames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = catalognames.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A161 /* repocleanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = repocleanTests.swift; sourceTree = "<group>"; };
 		C0A9B0012FE000010000A151 /* repocleanlib.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = repocleanlib.swift; sourceTree = "<group>"; };
@@ -1535,6 +1537,7 @@
 				C0A9B0012FE000010000A001 /* appusageTests.swift */,
 				C0A9B0012FE000010000A011 /* sqlite3Tests.swift */,
 				C0A9B0012FE000010000A021 /* rmpkgsTests.swift */,
+				C0A9B0012FE000010000A1A1 /* pendingitemsTests.swift */,
 				C0A9B0012FE000010000A032 /* authrestartTests.swift */,
 				C0A9B0012FE000010000A042 /* socketTests.swift */,
 				C0A9B0012FE000010000A052 /* iconutilsTests.swift */,
@@ -2395,6 +2398,7 @@
 				C0A9B0012FE000010000A002 /* appusageTests.swift in Sources */,
 				C0A9B0012FE000010000A012 /* sqlite3Tests.swift in Sources */,
 				C0A9B0012FE000010000A022 /* rmpkgsTests.swift in Sources */,
+				C0A9B0012FE000010000A1A2 /* pendingitemsTests.swift in Sources */,
 				C0A9B0012FE000010000A023 /* rmpkgs.swift in Sources */,
 				C0A9B0012FE000010000A033 /* authrestartTests.swift in Sources */,
 				C0A9B0012FE000010000A031 /* authrestart.swift in Sources */,
