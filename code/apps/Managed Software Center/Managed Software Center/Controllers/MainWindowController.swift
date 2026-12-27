@@ -548,6 +548,9 @@ class MainWindowController: NSWindowController {
         let tasktype = managedsoftwareupdate_task
         managedsoftwareupdate_task = ""
         _update_in_progress = false
+        // a stop request only applies to the session that just ended. Clear it
+        // when we're done here, since updateNow() needs to see it first
+        defer { stop_requested = false }
 
         // The managedsoftwareupdate run will have changed state preferences
         // in ManagedInstalls.plist. Load the new values.
