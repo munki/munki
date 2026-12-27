@@ -209,6 +209,19 @@ func getManifest(_ name: String, suppressErrors: Bool = false) throws -> String 
     return manifestLocalPath
 }
 
+/// When trying the default manifest names, should we move on to the next name
+/// after this error? Only if the manifest was not retrieved. A connection error
+/// says nothing about whether the manifest exists, and an invalid manifest does
+/// exist, so using a different manifest after either would be wrong.
+func shouldTryNextManifestName(after error: Error) -> Bool {
+    switch error {
+    case ManifestError.notRetrieved, ManifestError.http:
+        return true
+    default:
+        return false
+    }
+}
+
 /// Gets the primary client manifest from the server.
 /// Returns its local path and the name it was retrieved as.
 /// Can throw all the same errors as getManifest
@@ -250,7 +263,7 @@ func getPrimaryManifest(alternateIdentifier: String? = nil) throws -> (path: Str
             do {
                 manifest = try getManifest(identifier, suppressErrors: true)
             } catch {
-                if error is ManifestError,
+                if shouldTryNextManifestName(after: error),
                    index + 1 < identifiers.count // not last attempt
                 {
                     display.detail("Manifest \(identifier) not found...")
