@@ -33,6 +33,13 @@ private let SLEEP_SCRIPT_TEXT = """
 sleep 5
 """
 
+/// runs much longer than any timeout we test with, so that when many tests are running and our checks
+/// on the script run late, it is still running when we get to check
+private let LONG_SLEEP_SCRIPT_TEXT = """
+#!/bin/sh
+sleep 30
+"""
+
 private let PKGINFO: PlistDict = [
     "postinstall_script": """
     #!/bin/sh
@@ -95,7 +102,7 @@ struct runScriptAndReturnResultsTests {
     @Test func timesOut() async throws {
         let filePath = try #require(tempFile(), "Can't get a temp file path")
         let success = createExecutableFile(
-            atPath: filePath, withStringContents: SLEEP_SCRIPT_TEXT
+            atPath: filePath, withStringContents: LONG_SLEEP_SCRIPT_TEXT
         )
         try #require(success, "Expected to create a file at \(filePath)")
         let results = await runScriptAndReturnResults(
