@@ -332,3 +332,100 @@ struct getVersionStringTests {
         #expect(getVersionString(plist: plist1, key: "RandomVersionKey") == "7.8.9")
     }
 }
+
+struct flatPackageInfoTests {
+    /// Builds a flat component package with a small payload (so it has a receipt), in a scratch directory
+    private func makeFlatPackage(identifier: String, version: String, in scratch: String, name: String) throws -> String {
+        let root = scratch + "/root-\(name)"
+        try FileManager.default.createDirectory(atPath: root + "/usr/local/share", withIntermediateDirectories: true)
+        try Data("payload \(name)".utf8).write(to: URL(fileURLWithPath: root + "/usr/local/share/\(name).txt"))
+        let package = scratch + "/\(name).pkg"
+        let result = runCLI("/usr/bin/pkgbuild", arguments: [
+            "--root", root, "--identifier", identifier, "--version", version, package,
+        ])
+        guard result.exitcode == 0 else { throw MunkiError("pkgbuild failed: \(result.error)") }
+        return package
+    }
+
+    private func scratchDirectory() throws -> String {
+        let dir = NSTemporaryDirectory() + "flatpkg-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func receiptsAndVersionAreFoundInAFlatPackage() throws {
+        let scratch = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let package = try makeFlatPackage(identifier: "com.example.flat", version: "2.5", in: scratch, name: "Flat")
+        let info = getFlatPackageInfo(package)
+        let receipts = info["receipts"] as? [PlistDict] ?? []
+        #expect(receipts.count == 1)
+        #expect(receipts.first?["packageid"] as? String == "com.example.flat")
+        #expect(receipts.first?["version"] as? String == "2.5")
+        #expect(info["product_version"] as? String == "2.5")
+    }
+
+    @Test func aDistributionPackageIsReadToo() throws {
+        let scratch = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let component = try makeFlatPackage(identifier: "com.example.dist", version: "3.1", in: scratch, name: "Component")
+        let distribution = scratch + "/Distribution.pkg"
+        let result = runCLI("/usr/bin/productbuild", arguments: ["--package", component, "--version", "3.1", distribution])
+        guard result.exitcode == 0 else { throw MunkiError("productbuild failed: \(result.error)") }
+        let info = getFlatPackageInfo(distribution)
+        let receipts = info["receipts"] as? [PlistDict] ?? []
+        #expect(receipts.contains { $0["packageid"] as? String == "com.example.dist" })
+        #expect(info["product_version"] as? String == "3.1")
+    }
+
+    @Test func aPathWithDotDotInItWorks() throws {
+        let scratch = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let package = try makeFlatPackage(identifier: "com.example.dots", version: "1.0", in: scratch, name: "Dots")
+        try FileManager.default.createDirectory(atPath: scratch + "/sub", withIntermediateDirectories: true)
+        let info = getFlatPackageInfo(scratch + "/sub/../Dots.pkg")
+        #expect((info["receipts"] as? [PlistDict])?.count == 1)
+        _ = package
+    }
+
+    @Test func theWorkingDirectoryIsNeverChanged() throws {
+        let scratch = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        let package = try makeFlatPackage(identifier: "com.example.cwd", version: "1.0", in: scratch, name: "Cwd")
+        let before = FileManager.default.currentDirectoryPath
+        _ = getFlatPackageInfo(package)
+        #expect(FileManager.default.currentDirectoryPath == before)
+        #expect(FileManager.default.fileExists(atPath: FileManager.default.currentDirectoryPath))
+    }
+
+    @Test func manyAtOnceDontDisturbTheWorkingDirectoryOrEachOther() async throws {
+        let scratch = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        var packages = [(String, String)]()
+        for index in 0 ..< 6 {
+            let identifier = "com.example.many\(index)"
+            packages.append((identifier, try makeFlatPackage(identifier: identifier, version: "1.\(index)", in: scratch, name: "Many\(index)")))
+        }
+        let before = FileManager.default.currentDirectoryPath
+        let found = await withTaskGroup(of: String?.self, returning: [String].self) { group in
+            for _ in 0 ..< 4 {
+                for (_, package) in packages {
+                    group.addTask {
+                        let info = getFlatPackageInfo(package)
+                        return (info["receipts"] as? [PlistDict])?.first?["packageid"] as? String
+                    }
+                }
+            }
+            var ids = [String]()
+            for await id in group {
+                if let id { ids.append(id) }
+            }
+            return ids
+        }
+        #expect(found.count == 24)
+        #expect(Set(found) == Set(packages.map(\.0)))
+        // (this used to leave the process in a directory that had been deleted)
+        #expect(FileManager.default.currentDirectoryPath == before)
+        #expect(FileManager.default.fileExists(atPath: FileManager.default.currentDirectoryPath))
+    }
+}
