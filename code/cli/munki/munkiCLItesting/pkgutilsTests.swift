@@ -404,7 +404,7 @@ struct flatPackageInfoTests {
         var packages = [(String, String)]()
         for index in 0 ..< 6 {
             let identifier = "com.example.many\(index)"
-            packages.append((identifier, try makeFlatPackage(identifier: identifier, version: "1.\(index)", in: scratch, name: "Many\(index)")))
+            try packages.append((identifier, makeFlatPackage(identifier: identifier, version: "1.\(index)", in: scratch, name: "Many\(index)")))
         }
         let before = FileManager.default.currentDirectoryPath
         let found = await withTaskGroup(of: String?.self, returning: [String].self) { group in
@@ -418,7 +418,9 @@ struct flatPackageInfoTests {
             }
             var ids = [String]()
             for await id in group {
-                if let id { ids.append(id) }
+                if let id {
+                    ids.append(id)
+                }
             }
             return ids
         }
