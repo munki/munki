@@ -273,13 +273,22 @@ struct applicationUsageLockingTests {
         let db = try ScratchDatabase()
         try db.populate(usageRows: 5)
 
-        // hold an exclusive lock on the database, and release it shortly after the write starts
+        // hold an exclusive lock on the database, and release it shortly after the write starts.
+        // The lock is released by a thread of its own, not by a block on a shared queue: when
+        // many tests are running those queues can be so busy that the block runs seconds late,
+        // after the write has given up waiting.
         let locker = try SQL3Connection(db.path)
         try locker.execute("BEGIN EXCLUSIVE")
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+        let released = DispatchSemaphore(value: 0)
+        let releaser = Thread {
+            Thread.sleep(forTimeInterval: 0.3)
             try? locker.execute("COMMIT")
             try? locker.close()
+            released.signal()
         }
+        releaser.start()
+        // (and don't leave before it's done with the database, which gets removed when the test ends)
+        defer { released.wait() }
 
         try db.recorder().logInstallRequest(["event": "install", "name": "Chrome", "version": "1.0"])
         #expect(try db.installRequestRowCount() == 2)

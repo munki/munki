@@ -376,6 +376,22 @@ protocol AsyncProcessDelegate: AnyObject {
 }
 
 /// A class to run processes in an async manner
+/// How long we wait between checks on a process we're running
+private let PROCESS_CHECK_INTERVAL_NANOSECONDS: UInt64 = 5_000_000
+
+/// Waits a moment before we check on a process again. We sleep, and don't just yield and check again
+/// at once: that would keep a thread busy for as long as the process runs, and when several processes
+/// are running (or other work is going on) there aren't enough threads, so the checks (and anything
+/// timed by them, like a timeout) run late.
+private func pauseBeforeCheckingAgain() async {
+    do {
+        try await Task.sleep(nanoseconds: PROCESS_CHECK_INTERVAL_NANOSECONDS)
+    } catch {
+        // we've been cancelled, in which case sleeping returns at once; don't turn into a busy loop
+        usleep(UInt32(PROCESS_CHECK_INTERVAL_NANOSECONDS / 1000))
+    }
+}
+
 class AsyncProcessRunner {
     let task = Process()
     var status = AsyncProcessStatus()
@@ -472,7 +488,7 @@ class AsyncProcessRunner {
         // task.waitUntilExit()
         while task.isRunning {
             // loop until process exits
-            await Task.yield()
+            await pauseBeforeCheckingAgain()
         }
 
         let timestamp = get_uptime()
@@ -485,7 +501,7 @@ class AsyncProcessRunner {
                 break
             }
             // loop until stdout and stderr pipes close
-            await Task.yield()
+            await pauseBeforeCheckingAgain()
         }
 
         status.phase = .ended
@@ -528,7 +544,7 @@ class AsyncProcessRunner {
                 results.timedOut = true
                 throw ProcessError.timeout
             }
-            await Task.yield()
+            await pauseBeforeCheckingAgain()
         }
 
         let timestamp = get_uptime()
@@ -541,7 +557,7 @@ class AsyncProcessRunner {
                 break
             }
             // loop until stdout and stderr pipes close
-            await Task.yield()
+            await pauseBeforeCheckingAgain()
         }
 
         status.phase = .ended

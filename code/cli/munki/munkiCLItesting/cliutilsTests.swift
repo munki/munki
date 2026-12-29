@@ -58,8 +58,11 @@ struct runCliAsyncTests {
     }
 
     @Test func throwsExceptionForTimeout() async throws {
+        // (the process runs much longer than the timeout. When many tests are running, our checks on
+        // the process can be seconds late, and a process that was about to end anyway would be
+        // seen to finish, not to time out)
         await #expect(throws: ProcessError.self) {
-            _ = try await runCliAsync("/bin/sleep", arguments: ["2"], timeout: 1)
+            _ = try await runCliAsync("/bin/sleep", arguments: ["30"], timeout: 1)
         }
     }
 
@@ -94,8 +97,10 @@ struct checkOutputTests {
 struct outputCompletenessTests {
     /// writes 600,000 bytes to stdout and 400,000 to stderr, then exits immediately
     let bigOutputScript = "head -c 600000 /dev/zero | tr '\\0' 'o'; head -c 400000 /dev/zero | tr '\\0' 'e' >&2"
-    /// exits right away, but leaves a background process holding stdout and stderr open for 3 seconds
-    let lingeringChildScript = "echo first; (sleep 3; echo late) & echo second"
+    /// exits right away, but leaves a background process holding stdout and stderr open for 20 seconds
+    /// (much longer than we're willing to wait for them to close, even if our checks run late
+    /// because many tests are running)
+    let lingeringChildScript = "echo first; (sleep 20; echo late) & echo second"
 
     /// exits right away, but a background process writes more output 0.4 seconds later,
     /// which is within the time we're willing to wait for the pipes to close

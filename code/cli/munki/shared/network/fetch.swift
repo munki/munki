@@ -314,7 +314,15 @@ func getURL(
             debugKeychainOutput()
         }
         display.detail("Headers: \(session.headers ?? [:])")
-        if pathExists(tempDownloadPath) {
+        // keep a partial download if we can resume it on the next attempt, unless we got
+        // no usable response when we tried to resume, since that could happen every time
+        let badResponseErrors: [URLError.Code] = [.networkConnectionLost, .badServerResponse, .cannotParseResponse]
+        let resumeFailed = if session.resume, session.status == 0, let urlError = error as? URLError {
+            badResponseErrors.contains(urlError.code)
+        } else {
+            false
+        }
+        if !resume || resumeFailed, pathExists(tempDownloadPath) {
             try? FileManager.default.removeItem(atPath: tempDownloadPath)
         }
         throw FetchError.connection(errorCode: errorCode, description: errorDescription)
