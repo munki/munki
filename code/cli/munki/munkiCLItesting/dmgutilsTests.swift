@@ -5,7 +5,21 @@
 //  Created by Greg Neagle on 7/16/26.
 //
 
+import Foundation
 import Testing
+
+/// Listings of what's attached (`hdiutil info`) can briefly leave out or lag behind a disk image that was just
+/// attached or detached when other disk image operations are going on at the same time. Returns true if
+/// `condition` becomes true within a few seconds.
+func eventually(_ condition: () -> Bool) -> Bool {
+    for _ in 0 ..< 20 {
+        if condition() {
+            return true
+        }
+        usleep(250_000)
+    }
+    return condition()
+}
 
 /// These tests attach and detach real disk images and query `hdiutil info`, so they must not
 /// run in parallel with each other
@@ -108,10 +122,17 @@ struct dmgutilsTests {
             "hfs_rw.dmg",
             "apfs_rw.dmg",
         ] {
-            let dmgPath = try #require(
+            let fixturePath = try #require(
                 TestingResource.path(for: dmgName),
                 "Could not get path for \(dmgName)"
             )
+            // work on a copy of our own: the other tests ask about these same disk images (with
+            // hdiutil and diskutil) while this one has them mounted, and that confuses both
+            let copyDirectory = NSTemporaryDirectory() + "dmgutils-" + UUID().uuidString
+            try FileManager.default.createDirectory(atPath: copyDirectory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(atPath: copyDirectory) }
+            let dmgPath = copyDirectory + "/" + dmgName
+            try FileManager.default.copyItem(atPath: fixturePath, toPath: dmgPath)
             // disk image should not be mounted yet
             let diskIsMounted = diskImageIsMounted(dmgPath)
             #expect(diskIsMounted == false)
@@ -119,18 +140,18 @@ struct dmgutilsTests {
             if !diskIsMounted {
                 let mountPoint = try mountdmg(dmgPath)
                 // now disk image should be mounted
-                #expect(diskImageIsMounted(dmgPath) == true)
+                #expect(eventually { diskImageIsMounted(dmgPath) })
                 // test pathIsVolumeMountPoint()
-                #expect(pathIsVolumeMountPoint(mountPoint) == true)
+                #expect(eventually { pathIsVolumeMountPoint(mountPoint) })
                 // test diskImageForMountPoint()
-                #expect(diskImageForMountPoint(mountPoint) == dmgPath)
+                #expect(eventually { diskImageForMountPoint(mountPoint) == dmgPath })
                 // test mountPointForDiskImage()
-                #expect(mountPointForDiskImage(dmgPath) == mountPoint)
+                #expect(eventually { mountPointForDiskImage(dmgPath) == mountPoint })
                 // ensure the mounted disk image has the expected contents
                 #expect(FileManager.default.fileExists(atPath: mountPoint.appending("/Hello, World!")))
                 try unmountdmg(mountPoint)
                 // now disk image should no longer be mounted
-                #expect(diskImageIsMounted(dmgPath) == false)
+                #expect(eventually { !diskImageIsMounted(dmgPath) })
             }
         }
     }
@@ -184,6 +205,73 @@ struct dmgutilsTests {
         return dmgPath
     }
 
+    /// Makes a small disk image of our own, and returns its path and the scratch directory to clean up
+    private func makeSmallDiskImage() throws -> (image: String, scratch: String) {
+        let scratch = NSTemporaryDirectory() + "dmgutils-small-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: scratch + "/source", withIntermediateDirectories: true)
+        try Data("hello".utf8).write(to: URL(fileURLWithPath: scratch + "/source/hello.txt"))
+        let image = scratch + "/Small.dmg"
+        try createTestDiskImage(from: scratch + "/source", format: "UDZO", volumeName: "SmallVol", at: image)
+        return (image, scratch)
+    }
+
+    @Test func theAttachmentOfAMountpointIsKnownAndGoesWhenItIsUnmounted() throws {
+        let (image, scratch) = try makeSmallDiskImage()
+        defer { cleanUpDiskImageScratch(scratch) }
+        let mountPoint = try mountdmg(image)
+        let attachment = try #require(attachmentForMountPoint(mountPoint))
+        #expect((attachment.imagePath as NSString).resolvingSymlinksInPath == (image as NSString).resolvingSymlinksInPath)
+        #expect(!attachment.devEntries.isEmpty)
+        #expect(attachmentForMountPoint("/not/a/mountpoint") == nil)
+        // while it's mounted there are no leftovers to find
+        #expect(unmountedAttachments(ofImage: image, among: attachment.devEntries).isEmpty)
+        try unmountdmg(mountPoint)
+        #expect(devEntriesForDiskImage(image).isEmpty)
+    }
+
+    @Test func anAttachmentWithNothingMountedIsFoundOnlyForItsOwnImageAndDevices() throws {
+        let (image, scratch) = try makeSmallDiskImage()
+        let (otherImage, otherScratch) = try makeSmallDiskImage()
+        defer {
+            cleanUpDiskImageScratch(scratch)
+            cleanUpDiskImageScratch(otherScratch)
+        }
+        // attach without mounting anything
+        let result = runCLI("/usr/bin/hdiutil", arguments: ["attach", "-nomount", "-nobrowse", image])
+        try #require(result.exitcode == 0, "attach failed: \(result.error)")
+        let devices = devEntriesForDiskImage(image)
+        #expect(!devices.isEmpty)
+        // found for the image, if the devices are ones we knew about
+        #expect(Set(unmountedAttachments(ofImage: image, among: devices)) == Set(devices))
+        // not for a device number we didn't know about, nor for another image
+        #expect(unmountedAttachments(ofImage: image, among: []).isEmpty)
+        #expect(unmountedAttachments(ofImage: otherImage, among: devices).isEmpty)
+        detachDevices(devices)
+        #expect(devEntriesForDiskImage(image).isEmpty)
+    }
+
+    @Test func unmountingSomethingThatIsAlreadyUnmountedIsNotAnError() throws {
+        let (image, scratch) = try makeSmallDiskImage()
+        defer { cleanUpDiskImageScratch(scratch) }
+        let mountPoint = try mountdmg(image)
+        try unmountdmg(mountPoint)
+        // (something else got there first, say)
+        try unmountdmg(mountPoint)
+        // nor is a directory that's not a mount point
+        try unmountdmg(scratch)
+        #expect(mountPointIsListed(mountPoint) == false)
+    }
+
+    @Test func aMountPointIsListedWhileMountedAndNotAfter() throws {
+        let (image, scratch) = try makeSmallDiskImage()
+        defer { cleanUpDiskImageScratch(scratch) }
+        let mountPoint = try mountdmg(image)
+        #expect(eventually { mountPointIsListed(mountPoint) == true })
+        try unmountdmg(mountPoint)
+        #expect(eventually { mountPointIsListed(mountPoint) == false })
+        #expect(mountPointIsListed("/not/a/mountpoint") == false)
+    }
+
     @Test func detachDevicesDetachesAttachedImageWithNoMountpoint() throws {
         let dmgPath = try makeUnmountableDMG()
         defer { try? FileManager.default.removeItem(atPath: dmgPath) }
@@ -206,5 +294,55 @@ struct dmgutilsTests {
             _ = try mountdmg(dmgPath)
         }
         #expect(devEntriesForDiskImage(dmgPath).isEmpty)
+    }
+}
+
+struct retryingWhileBusyTests {
+    private struct SomeError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    @Test func aBusyErrorIsTriedAgainUntilItWorks() throws {
+        var calls = 0
+        let result = try retryingWhileBusy(attempts: 4) { () -> String in
+            calls += 1
+            if calls < 3 {
+                throw SomeError(description: "The operation couldn’t be completed. Resource temporarily unavailable")
+            }
+            return "done"
+        }
+        #expect(result == "done")
+        #expect(calls == 3)
+    }
+
+    @Test func aBusyErrorThatKeepsHappeningIsThrownInTheEnd() {
+        var calls = 0
+        #expect(throws: (any Error).self) {
+            try retryingWhileBusy(attempts: 3) { () -> Int in
+                calls += 1
+                throw SomeError(description: "Resource temporarily unavailable")
+            }
+        }
+        #expect(calls == 3)
+    }
+
+    @Test func anyOtherErrorIsThrownAtOnce() {
+        var calls = 0
+        #expect(throws: (any Error).self) {
+            try retryingWhileBusy(attempts: 4) { () -> Int in
+                calls += 1
+                throw SomeError(description: "No such file or directory")
+            }
+        }
+        #expect(calls == 1)
+    }
+
+    @Test func successTakesOneTry() throws {
+        var calls = 0
+        _ = try retryingWhileBusy { () -> Int in
+            calls += 1
+            return 1
+        }
+        #expect(calls == 1)
     }
 }

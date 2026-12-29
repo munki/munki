@@ -87,6 +87,40 @@ struct forceInstallAfterDateTests {
     }
 }
 
+/// Makes a disk image of the folder `source`. `hdiutil create` sometimes fails when other disk image
+/// operations are going on at the same time ("Directory not empty"), so it's tried a few times.
+func createTestDiskImage(from source: String, format: String, volumeName: String, at image: String) throws {
+    var lastError = ""
+    for attempt in 1 ... 4 {
+        try? FileManager.default.removeItem(atPath: image)
+        let result = runCLI("/usr/bin/hdiutil", arguments: [
+            "create", "-srcfolder", source, "-format", format, "-volname", volumeName, "-ov", image,
+        ])
+        if result.exitcode == 0 {
+            return
+        }
+        lastError = result.error
+        if attempt < 4 {
+            usleep(UInt32(300_000 * attempt))
+        }
+    }
+    throw MunkiError("hdiutil create failed: \(lastError)")
+}
+
+/// Removes a scratch directory that has disk images in it, after detaching any of them that are
+/// still attached (a test that fails partway can leave one attached)
+func cleanUpDiskImageScratch(_ scratch: String) {
+    let name = (scratch as NSString).lastPathComponent
+    if let info = try? hdiutilInfo() {
+        for image in info["images"] as? [PlistDict] ?? [] {
+            if let imagePath = image["image-path"] as? String, imagePath.contains(name) {
+                detachDevices((image["system-entities"] as? [PlistDict] ?? []).compactMap { $0["dev-entry"] as? String })
+            }
+        }
+    }
+    try? FileManager.default.removeItem(atPath: scratch)
+}
+
 struct writableDiskImageTests {
     /// Makes a disk image of the given format holding a small application, in a scratch directory.
     /// Returns the path to the image, and the scratch directory to clean up.
@@ -100,12 +134,7 @@ struct writableDiskImageTests {
         ]
         try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
         let image = scratch + "/Foo-\(format).dmg"
-        let result = runCLI("/usr/bin/hdiutil", arguments: [
-            "create", "-srcfolder", scratch + "/source", "-format", format, "-volname", "FooVol", "-ov", image,
-        ])
-        guard result.exitcode == 0 else {
-            throw MunkiError("hdiutil create failed: \(result.error)")
-        }
+        try createTestDiskImage(from: scratch + "/source", format: format, volumeName: "FooVol", at: image)
         return (image, scratch)
     }
 
@@ -119,7 +148,7 @@ struct writableDiskImageTests {
 
     @Test func aReadOnlyDiskImageGetsAHash() throws {
         let (image, scratch) = try makeDiskImage(format: "UDZO")
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(image, options: options())
         #expect((pkginfo["installer_item_hash"] as? String)?.count == 64)
         #expect(pkginfo["installer_item_size"] is Int)
@@ -127,7 +156,7 @@ struct writableDiskImageTests {
 
     @Test func aWritableDiskImageGetsNoHashAtAll() throws {
         let (image, scratch) = try makeDiskImage(format: "UDRW")
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(image, options: options())
         #expect(pkginfo["installer_item_hash"] == nil)
         // the rest of the pkginfo is still made
@@ -137,7 +166,7 @@ struct writableDiskImageTests {
 
     @Test func aWritableDiskImageGetsNoHashEvenWhenWarningsAreOff() throws {
         let (image, scratch) = try makeDiskImage(format: "UDRW")
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(image, options: options(["--no-print-warnings"]))
         #expect(pkginfo["installer_item_hash"] == nil)
     }
@@ -187,12 +216,7 @@ struct uninstallerPackageTests {
         ]
         try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
         let installer = scratch + "/Foo.dmg"
-        let result = runCLI("/usr/bin/hdiutil", arguments: [
-            "create", "-srcfolder", scratch + "/source", "-format", "UDZO", "-volname", "FooVol", "-ov", installer,
-        ])
-        guard result.exitcode == 0 else {
-            throw MunkiError("hdiutil create failed: \(result.error)")
-        }
+        try createTestDiskImage(from: scratch + "/source", format: "UDZO", volumeName: "FooVol", at: installer)
         let uninstaller = scratch + "/Uninstall-Foo.pkg"
         try Data("pretend uninstaller".utf8).write(to: URL(fileURLWithPath: uninstaller))
         return (installer, uninstaller, scratch)
@@ -200,7 +224,7 @@ struct uninstallerPackageTests {
 
     @Test func anUninstallerPackageRequiresMunki62() throws {
         let (installer, uninstaller, scratch) = try makeItems()
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(installer, options: options(["--uninstallerpkg", uninstaller]))
         #expect(pkginfo["uninstall_method"] as? String == "uninstall_package")
         #expect(pkginfo["minimum_munki_version"] as? String == "6.2")
@@ -209,14 +233,14 @@ struct uninstallerPackageTests {
 
     @Test func withoutAnUninstallerPackageNoMinimumVersionIsSet() throws {
         let (installer, _, scratch) = try makeItems()
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(installer, options: options([]))
         #expect(pkginfo["minimum_munki_version"] == nil)
     }
 
     @Test func aHigherMinimumVersionGivenOnTheCommandLineIsKept() throws {
         let (installer, uninstaller, scratch) = try makeItems()
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(
             installer, options: options(["--uninstallerpkg", uninstaller], other: ["--minimum-munki-version", "7.0"])
         )
@@ -348,10 +372,7 @@ struct diskImageProblemsTests {
             guard result.exitcode == 0 else { throw MunkiError("pkgbuild failed: \(result.error)") }
         }
         let image = scratch + "/Test.dmg"
-        let result = runCLI("/usr/bin/hdiutil", arguments: [
-            "create", "-srcfolder", source, "-format", "UDZO", "-volname", "ProblemVol", "-ov", image,
-        ])
-        guard result.exitcode == 0 else { throw MunkiError("hdiutil create failed: \(result.error)") }
+        try createTestDiskImage(from: source, format: "UDZO", volumeName: "ProblemVol", at: image)
         return (image, scratch)
     }
 
@@ -375,7 +396,7 @@ struct diskImageProblemsTests {
 
     @Test func aPackageNamedOnTheImageIsUsed() throws {
         let (image, scratch) = try makeDiskImage(packages: ["sub/Foo.pkg"])
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let pkginfo = try makepkginfo(image, options: options(["--pkgname", "sub/Foo.pkg"]))
         #expect(pkginfo["package_path"] as? String == "sub/Foo.pkg")
         #expect(pkginfo["installer_item_hash"] is String)
@@ -384,7 +405,7 @@ struct diskImageProblemsTests {
 
     @Test func aPackageThatIsNotOnTheImageIsAnErrorAndTheImageIsEjected() throws {
         let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let message = try errorMessage(image, ["--pkgname", "Missing.pkg"])
         #expect(message?.contains("There is no package named Missing.pkg") == true)
         #expect(!diskImageIsMounted(image))
@@ -392,7 +413,7 @@ struct diskImageProblemsTests {
 
     @Test func aPkgnameThatIsNotAPackageIsAnErrorNotAnAlmostEmptyPkginfo() throws {
         let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let message = try errorMessage(image, ["--pkgname", "readme.txt"])
         #expect(message?.contains("is not a package") == true)
         #expect(!diskImageIsMounted(image))
@@ -401,7 +422,7 @@ struct diskImageProblemsTests {
     @Test func aPackageThatCantBeReadEjectsTheImageToo() throws {
         // "Bad.pkg" is a text file, not a package; reading its metadata fails
         let (image, scratch) = try makeDiskImage(files: ["Bad.pkg": "not a package"])
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         #expect(try errorMessage(image) != nil)
         #expect(!diskImageIsMounted(image))
         #expect(try errorMessage(image, ["--pkgname", "Bad.pkg"]) != nil)
@@ -410,7 +431,7 @@ struct diskImageProblemsTests {
 
     @Test func anImageWithNothingToInstallSaysWhy() throws {
         let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let message = try errorMessage(image)
         #expect(message?.contains("Could not find a supported installer item in") == true)
         // (and the reason, which used to be thrown away)
@@ -420,11 +441,11 @@ struct diskImageProblemsTests {
 
     @Test func anImageThatWasAlreadyMountedIsLeftMounted() throws {
         let (image, scratch) = try makeDiskImage(packages: ["Foo.pkg"])
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
+        defer { cleanUpDiskImageScratch(scratch) }
         let mountpoint = try mountdmg(image)
         defer { try? unmountdmg(mountpoint) }
         _ = try makepkginfo(image, options: options())
-        #expect(diskImageIsMounted(image))
+        #expect(eventually { diskImageIsMounted(image) })
     }
 }
 

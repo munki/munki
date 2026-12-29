@@ -399,7 +399,7 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
     return info
 }
 
-/// Mounts a disk image if it"s not already mounted
+/// Mounts a disk image if it's not already mounted
 /// Builds pkginfo for the first installer item found at the root level,
 /// or a specific one if specified by options.pkgname or options.item
 /// Unmounts the disk image if it wasn't already mounted
@@ -407,12 +407,27 @@ func createPkgInfoFromDmg(_ dmgpath: String,
                           options: PkginfoOptions) throws -> PlistDict
 {
     var info = PlistDict()
-    let wasAlreadyMounted = diskImageIsMounted(dmgpath)
+    // Use the mount point of the image if it's already mounted (and leave it mounted). We only
+    // eject what we mount, so we need to know that from the one look we take at what's mounted.
+    // (A listing of what's mounted can leave an image out now and then if other disk image operations
+    // are going on at that moment, so before deciding it isn't mounted we look again.)
+    var existingMountpoint = mountPointForDiskImage(dmgpath)
+    // getting this info sometimes fails when several disk image operations are happening at the
+    // same time, so if we get nothing, try again after a short wait
+    if existingMountpoint == nil {
+        usleep(250_000)
+        existingMountpoint = mountPointForDiskImage(dmgpath)
+    }
+    let wasAlreadyMounted = existingMountpoint != nil
     var mountpoint = ""
-    do {
-        mountpoint = try mountdmg(dmgpath, useExistingMounts: true)
-    } catch let error as MunkiError {
-        throw MunkiError("Could not mount \(dmgpath): \(error.description)")
+    if let existingMountpoint {
+        mountpoint = existingMountpoint
+    } else {
+        do {
+            mountpoint = try mountdmg(dmgpath)
+        } catch let error as MunkiError {
+            throw MunkiError("Could not mount \(dmgpath): \(error.description)")
+        }
     }
     guard !mountpoint.isEmpty else {
         throw MunkiError("No mountpoint for \(dmgpath)")
