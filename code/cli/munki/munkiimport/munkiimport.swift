@@ -306,7 +306,8 @@ struct MunkiImport: AsyncParsableCommand {
                 }
                 if let newValue = getInput(prompt: prompt, defaultText: defaultValue) {
                     if kind == "Bool" {
-                        pkginfo[key] = newValue.lowercased().hasPrefix("t")
+                        let value = newValue.trimmingCharacters(in: .whitespaces).lowercased()
+                        pkginfo[key] = value.hasPrefix("t") || value.hasPrefix("y")
                     } else {
                         pkginfo[key] = newValue
                     }
@@ -364,6 +365,7 @@ struct MunkiImport: AsyncParsableCommand {
                 printStderr("Error importing \(iconPath): \(error.description)")
             }
         } else if !munkiImportOptions.extractIcon,
+                  !munkiImportOptions.nointeractive,
                   await !iconIsInRepo(repo, pkginfo: pkginfo)
         {
             print("No existing product icon found.")

@@ -166,12 +166,27 @@ struct DragNDropOptions: ParsableArguments {
     var mode: String? = nil
 
     mutating func validate() throws {
-        if let mode {
-            guard mode.range(
-                of: "[augo]+[=+-][rstwxXugo]+", options: .regularExpression
-            ) != nil else { throw ValidationError("'mode' is invalid. Please provide a symbolic mode.") }
+        if let item, !isPathInsideDiskImage(item) {
+            throw ValidationError("'item' must be the path of an item inside the disk image, and can't contain '..'.")
+        }
+        if let mode, !isValidSymbolicMode(mode) {
+            throw ValidationError("'mode' is invalid. Please provide a symbolic mode.")
         }
     }
+}
+
+/// Returns true if `path`, an item on a disk image (relative to the image, or starting with the
+/// path where it's mounted), has no ".." component that could take it out of the image.
+func isPathInsideDiskImage(_ path: String) -> Bool {
+    return !path.split(separator: "/", omittingEmptySubsequences: true).contains("..")
+}
+
+/// Returns true if `mode` is a symbolic mode for chmod, like "a+rX" or "o-w,go+rX": one or more
+/// clauses separated by commas, each with who it applies to (u, g, o, a), then one or more operators (=, +, -) each
+/// followed by permissions. All of `mode` must match; it ends up as an argument to chmod.
+func isValidSymbolicMode(_ mode: String) -> Bool {
+    let clause = "[augo]+([=+-][rstwxXugo]+)+"
+    return mode.range(of: "^\(clause)(,\(clause))*$", options: .regularExpression) != nil
 }
 
 /// Apple package specific options
@@ -212,11 +227,34 @@ struct ApplePackageOptions: ParsableArguments {
     }
 
     mutating func validate() throws {
-        // each element of installerEnvironment should translate to one dict element
-        if installerEnvironment.count != installerEnvironmentDict.keys.count {
-            throw ValidationError("'installer-environment' values must take the form of 'key=value', and 'key' may not be repeated.")
+        if let problem = installerEnvironmentProblem(installerEnvironment) {
+            throw ValidationError(problem)
         }
     }
+}
+
+/// Returns a description of what's wrong with the --installer_environment values given, or nil if
+/// they're all fine. Each should be "key=value": the key can't be empty or contain whitespace or
+/// control characters (the value can be anything, including empty), and a key can't be given twice.
+func installerEnvironmentProblem(_ entries: [String]) -> String? {
+    var keys = Set<String>()
+    for entry in entries {
+        let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else {
+            return "'installer-environment' values must take the form of 'key=value', but \(entry.debugDescription) does not."
+        }
+        let key = String(parts[0])
+        if key.isEmpty {
+            return "'installer-environment' keys can't be empty, but \(entry.debugDescription) has no key."
+        }
+        if key.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || $0.value < 0x20 || $0.value == 0x7F }) {
+            return "'installer-environment' keys can't contain whitespace or control characters, but \(key.debugDescription) does."
+        }
+        if !keys.insert(key).inserted {
+            return "'installer-environment' keys may not be repeated, but \(key.debugDescription) is."
+        }
+    }
+    return nil
 }
 
 /// Forced/Unattended (install) options
@@ -393,14 +431,28 @@ struct AdditionalPkginfoOptions: ParsableArguments {
                 throw ValidationError("Version strings must start with a digit!")
             }
         }
+        // a catalog is a file in the repo's catalogs directory, so its name has to work as a file name
+        for name in catalog where !isValidCatalogName(name) {
+            throw ValidationError(invalidCatalogNameMessage(name))
+        }
         if catalog.isEmpty {
             if let defaultCatalog = adminPref("default_catalog") as? String {
+                if !isValidCatalogName(defaultCatalog) {
+                    throw ValidationError(invalidCatalogNameMessage(defaultCatalog) + " (It is the default_catalog preference.)")
+                }
                 catalog.append(defaultCatalog)
             } else {
                 catalog.append("testing")
             }
         }
     }
+}
+
+/// The message for a catalog name that can't be used
+func invalidCatalogNameMessage(_ name: String) -> String {
+    return "\(name.debugDescription) is not a valid catalog name. " +
+        "A catalog name can't be empty or only whitespace, can't contain \"/\" or control characters, " +
+        "and can't start with \".\"."
 }
 
 struct HiddenPkginfoOptions: ParsableArguments {

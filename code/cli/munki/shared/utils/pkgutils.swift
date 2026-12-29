@@ -436,15 +436,12 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
     var productVersion = ""
     var minimumOSVersion = ""
 
-    // get the absolute path to the pkg because we need to do a chdir later
     let absolutePkgPath = getAbsolutePath(pkgpath)
     // make a tmp dir to expand the flat package into
+    // (we tell xar to extract into it with -C, and never change our own working directory:
+    // that's shared by everything in the process, which includes other threads)
     guard let pkgTmpDir = TempDir.shared.makeTempDir() else { return info }
-    // record our current working dir
     let filemanager = FileManager.default
-    let cwd = filemanager.currentDirectoryPath
-    // change into our tmpdir so we can use xar to unarchive the flat package
-    filemanager.changeCurrentDirectoryPath(pkgTmpDir)
     // Get the TOC of the flat pkg so we can search it later
     let tocResults = runCLI("/usr/bin/xar", arguments: ["-tf", absolutePkgPath])
     if tocResults.exitcode == 0 {
@@ -452,7 +449,7 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
         for tocEntry in tocEntries {
             if tocEntry.hasSuffix("PackageInfo") {
                 let extractResults = runCLI(
-                    "/usr/bin/xar", arguments: ["-xf", absolutePkgPath, tocEntry]
+                    "/usr/bin/xar", arguments: ["-xf", absolutePkgPath, "-C", pkgTmpDir, tocEntry]
                 )
                 if extractResults.exitcode == 0 {
                     let packageInfoPath = getAbsolutePath(
@@ -482,7 +479,7 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
         for tocEntry in tocEntries {
             if tocEntry.hasSuffix("Distribution") {
                 let extractResults = runCLI(
-                    "/usr/bin/xar", arguments: ["-xf", absolutePkgPath, tocEntry]
+                    "/usr/bin/xar", arguments: ["-xf", absolutePkgPath, "-C", pkgTmpDir, tocEntry]
                 )
                 if extractResults.exitcode == 0 {
                     let distributionPath = getAbsolutePath(
@@ -508,8 +505,6 @@ func getFlatPackageInfo(_ pkgpath: String) -> PlistDict {
     } else {
         printStderr("WARNING: An error occurred while getting table of contents for \(pkgpath): \(tocResults.error)")
     }
-    // change back to original working dir
-    filemanager.changeCurrentDirectoryPath(cwd)
     // clean up tmpdir
     try? filemanager.removeItem(atPath: pkgTmpDir)
     if !receiptarray.isEmpty {
@@ -634,6 +629,22 @@ func hasValidDiskImageExt(_ path: String) -> Bool {
 /// Verifies path refers to an item we can (possibly) install
 func hasValidInstallerItemExt(_ path: String) -> Bool {
     return hasValidPackageExt(path) || hasValidDiskImageExt(path)
+}
+
+/// Returns true if an install or removal exit code means the user stopped the session
+/// before anything was actually installed or removed
+func wasCancelled(_ retcode: Int) -> Bool {
+    return retcode == -128
+}
+
+/// Returns true if a restart is needed after attempting to install a package, because
+/// either the package or the pkginfo asks for one. A cancelled install changed nothing,
+/// so it never needs a restart.
+func restartNeededAfterInstall(retcode: Int, pkgNeedsRestart: Bool, pkginfoNeedsRestart: Bool) -> Bool {
+    if wasCancelled(retcode) {
+        return false
+    }
+    return pkgNeedsRestart || pkginfoNeedsRestart
 }
 
 /// Queries package for 'ChoiceChangesXML'

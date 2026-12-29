@@ -40,33 +40,7 @@ func downloadIconsForActiveItems(_ installInfo: PlistDict) {
 /// but later removed from the manifest before it is installed or removed
 /// -- so the cached item is no longer needed.
 func cleanUpDownloadCache(_ installInfo: PlistDict) {
-    let managedInstalls = installInfo["managed_installs"] as? [PlistDict] ?? []
-    let removals = installInfo["removals"] as? [PlistDict] ?? []
-    let problemItems = installInfo["problem_items"] as? [PlistDict] ?? []
-    let optionalInstalls = installInfo["optional_installs"] as? [PlistDict] ?? []
-    var keepList = managedInstalls.map {
-        $0["installer_item"] as? String ?? ""
-    }
-    keepList += removals.map {
-        $0["uninstaller_item"] as? String ?? ""
-    }.filter {
-        !$0.isEmpty
-    }
-    // Don't delete problem item partial downloads
-    keepList += problemItems.map {
-        $0["installer_item"] as? String ?? ""
-    }.filter {
-        !$0.isEmpty
-    }
-    // Don't delete optional installs that are designated as precache
-    keepList += optionalInstalls.filter {
-        $0["precache"] as? Bool ?? false
-    }.map {
-        baseName($0["installer_item_location"] as? String ?? "")
-    }.filter {
-        !$0.isEmpty
-    }
-
+    let keepList = downloadCacheItemsToKeep(installInfo)
     let cacheDir = managedInstallsDir(subpath: "Cache")
     if let cacheNames = try? FileManager.default.contentsOfDirectory(atPath: cacheDir) {
         for item in cacheNames {

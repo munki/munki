@@ -23,8 +23,6 @@
 import AppKit
 import Foundation
 
-private let NOTIFICATION_MINS = [240, 180, 120, 90, 60, 45, 30, 15, 10, 5]
-private let MANDATORY_NOTIFICATIONS = [60, 30, 10, 5]
 private let PROCESS_ID = "com.googlecode.munki.logouthelper"
 private let LOGINWINDOW_PATH = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
 
@@ -33,30 +31,21 @@ func log(_ message: String) {
     munkiLog("\(PROCESS_ID): \(message)")
 }
 
-/// Check installable packages for force_install_after_dates
+/// Check managed_installs for force_install_after_dates
 /// Returns nil or earliest force_install_after_date converted to local time
 func earliestForceInstallDate() -> Date? {
     var earliestDate: Date?
-    let installinfoTypes = [
-        "InstallInfo.plist": "managed_installs",
-        "AppleUpdates.plist": "AppleUpdates",
-    ]
     let installinfopath = managedInstallsDir(subpath: "InstallInfo.plist")
-    guard let installInfo = try? readPlist(fromFile: installinfopath) else {
+    guard let installInfo = try? readPlist(fromFile: installinfopath) as? PlistDict,
+          let installItems = installInfo["managed_installs"] as? [PlistDict]
+    else {
         return nil
     }
-
-    for (plistName, keyToCheck) in installinfoTypes {
-        let plistPath = managedInstallsDir(subpath: plistName)
-        guard let installInfo = try? readPlist(fromFile: installinfopath) as? PlistDict, let installItems = installInfo[keyToCheck] as? [PlistDict] else {
-            continue
-        }
-        for install in installItems {
-            if var forceInstallDate = install["force_install_after_date"] as? Date {
-                forceInstallDate = subtractTZOffsetFromDate(forceInstallDate)
-                if earliestDate == nil || forceInstallDate < earliestDate! {
-                    earliestDate = forceInstallDate
-                }
+    for install in installItems {
+        if var forceInstallDate = install["force_install_after_date"] as? Date {
+            forceInstallDate = subtractTZOffsetFromDate(forceInstallDate)
+            if earliestDate == nil || forceInstallDate < earliestDate! {
+                earliestDate = forceInstallDate
             }
         }
     }
@@ -118,10 +107,6 @@ func main() -> Int32 {
     var logoutTimeOverride: Date?
     var logoutTime = Date.distantFuture
 
-    // minimum notification of 60 minutes + 3 seconds
-    let minimumNotificationMinutes = Double(MANDATORY_NOTIFICATIONS.max() ?? 60)
-    let minimumNotificationsLogoutTime = Date().addingTimeInterval(60 * minimumNotificationMinutes + 30)
-
     while true {
         if currentGUIUsers().isEmpty {
             // no-one is logged in, so bail
@@ -142,7 +127,9 @@ func main() -> Int32 {
         }
 
         if logoutTimeOverride == nil {
-            log("set logout time to \(logoutTime)")
+            if logoutTime != nextLogoutTime {
+                log("set logout time to \(nextLogoutTime)")
+            }
             logoutTime = nextLogoutTime
         } else {
             // allow the new nextLogoutTime from InstallInfo to be used
@@ -157,24 +144,20 @@ func main() -> Int32 {
             }
         }
 
-        // always give at least MANDATORY_NOTIFICATIONS warnings
-        if logoutTime < minimumNotificationsLogoutTime {
-            for notification in MANDATORY_NOTIFICATIONS {
-                if !sentNotifications.contains(notification) {
-                    log("\(notification) minute notification not sent.")
-                    logoutTime = Date().addingTimeInterval(60 * TimeInterval(notification) + 30)
-                    log("reset logout time to \(logoutTime)")
-                    logoutTimeOverride = logoutTime
-                    break
-                }
-            }
+        // always give at least MANDATORY_NOTIFICATIONS warnings, even if it means moving the
+        // logout later: at the start, or after a sleep (when no warnings could be posted)
+        if let laterLogoutTime = logoutTimeGivingMandatoryWarnings(logoutTime: logoutTime, sent: sentNotifications) {
+            log("mandatory notifications not sent, moving logout time later")
+            logoutTime = laterLogoutTime
+            log("reset logout time to \(logoutTime)")
+            logoutTimeOverride = logoutTime
         }
 
         // do we need to notify?
         let minutesUntilLogout = Int(logoutTime.timeIntervalSinceNow / 60)
         let infoDict = ["logout_time": logoutTime]
-        if NOTIFICATION_MINS.contains(minutesUntilLogout) {
-            sentNotifications.append(minutesUntilLogout)
+        if let warning = logoutWarningDue(minutesUntilLogout: minutesUntilLogout, sent: sentNotifications) {
+            sentNotifications.append(warning)
             log("Warning user of \(minutesUntilLogout) minutes until forced logout")
             alertUserOfForcedLogout(infoDict)
         } else if minutesUntilLogout < 1 {
@@ -184,7 +167,11 @@ func main() -> Int32 {
 
         usleep(60_000_000)
         if minutesUntilLogout < 1 {
-            break
+            // if the date was moved later while we slept, don't log the user out; keep looping,
+            // and the new date gets picked up (and warned about) at the top of the loop
+            if let earliestDate = earliestForceInstallDate(), earliestDate <= logoutTime {
+                break
+            }
         }
     }
 

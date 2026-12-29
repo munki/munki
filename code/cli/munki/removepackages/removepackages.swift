@@ -56,20 +56,30 @@ struct RemovePackages: AsyncParsableCommand {
           help: "More verbose output. May be specified multiple times.")
     var verbose: Int
 
-    @Argument
+    @Argument(help: ArgumentHelp(
+        "Identifiers of the packages to remove, like com.example.pkg.",
+        discussion: "Only filesystem items installed by these packages (and not by any other package) are removed. A package that has no receipt on this system produces a warning, not an error.",
+        valueName: "package_id"
+    ))
     var pkgids: [String]
 
-    mutating func validate() throws {}
-
     mutating func run() async throws {
-        // make sure we're running as root or via sudo (unless --listfiles is given)
-        if !listFiles, NSUserName() != "root" {
+        // make sure we're running as root or via sudo
+        // (even --listfiles needs it: our receipt database may have to be rebuilt first)
+        if geteuid() != 0 {
             printStderr("ERROR: This tool must be run as the root user or via sudo!")
             throw ExitCode(-1)
         }
 
         DisplayOptions.munkistatusoutput = munkiStatusOutput
         DisplayOptions.verbose = verbose + 1
+
+        // tell MunkiStatus what we're doing (not for a dry run, which removes nothing)
+        let usingMunkiStatus = munkiStatusOutput && !listFiles
+        if usingMunkiStatus {
+            munkiStatusMessage(pkgids.count == 1 ? "Removing 1 package..." : "Removing \(pkgids.count) packages...")
+            munkiStatusDetail("")
+        }
 
         let returnCode = await removePackages(
             pkgids,
@@ -79,6 +89,9 @@ struct RemovePackages: AsyncParsableCommand {
             noRemoveReceipts: noRemoveReceipts,
             noUpdateApplePkgDB: noUpdateApplePkgDB
         )
+        if usingMunkiStatus {
+            munkiStatusQuit()
+        }
         if returnCode != 0 {
             throw ExitCode(Int32(returnCode))
         }

@@ -20,7 +20,6 @@
 // original Python implementation by Ben Toms @ Jamf (dataJAR)
 
 import Foundation
-import SystemConfiguration
 
 private let LAUNCHD_PREFIX = "com.googlecode.munki."
 private let APPUSAGE_AGENT = LAUNCHD_PREFIX + "app_usage_monitor"
@@ -36,42 +35,31 @@ private func log(_ message: String) {
     munkiLog(message, logFile: LOGFILENAME)
 }
 
-/// Wrapper for our calls to launchctl so we can get more output when testing
-private func launchctl(_ args: String...) -> CLIResults {
-    #if DEBUG
-        log("    Calling /bin/launchctl \(args.joined(separator: " "))")
-    #endif
+/// Wrapper for our calls to launchctl so we can get more output if there's an error.
+/// If failing is a normal outcome of a call, pass `failureIsExpected: true` so it isn't logged
+/// as an error.
+private func launchctl(_ args: String..., failureIsExpected: Bool = false) -> CLIResults {
     let result = runCLI("/bin/launchctl", arguments: args)
-    #if DEBUG
-        if result.exitcode != 0 {
-            log("    ERROR: exitcode \(result.exitcode): \(result.error)")
-        }
-    #endif
+    if result.exitcode != 0, !failureIsExpected {
+        log("    Called /bin/launchctl \(args.joined(separator: " "))")
+        log("    ERROR: launchctl exitcode \(result.exitcode): \(result.error)")
+    }
     return result
 }
 
 /// Returns a list of labels for active loginwindow agents
 func getMunkiLoginWindowLaunchdLabels() -> [String] {
-    let results = launchctl("print", "loginwindow/")
-    // we get an error if we're not at the loginwindow
+    let results = launchctl("print", "loginwindow/", failureIsExpected: true)
+    // we get an error if we're not at the loginwindow, and that's expected
     if results.exitcode != 0 {
         return []
     }
-    var labels: [String] = []
-    for line in results.output.split(separator: "\n") {
-        let parts = line.split(whereSeparator: { "\t ".contains($0) })
-        let lastPart = String(parts.last ?? "")
-        if lastPart.hasPrefix(LAUNCHD_PREFIX) {
-            labels.append(lastPart)
-        }
-    }
-    return labels
+    return munkiLabels(inLaunchctlPrint: results.output, prefix: LAUNCHD_PREFIX)
 }
 
 /// Takes launchctl list output and returns a list with just the labels of Munki jobs
 func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
-    var labels: [String] = []
-    var results: CLIResults = if uid == 0 {
+    let results: CLIResults = if uid == 0 {
         // get root's list (LaunchDaemons)
         launchctl("list")
     } else {
@@ -79,16 +67,7 @@ func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
         launchctl("asuser", String(uid), "/bin/launchctl", "list")
     }
 
-    for line in results.output.split(separator: "\n") {
-        // Get the launchd label from the output
-        let parts = line.split(whereSeparator: { "\t ".contains($0) })
-        if parts.count > 2 {
-            let lastPart = String(parts.last ?? "")
-            if lastPart.hasPrefix(LAUNCHD_PREFIX) {
-                labels.append(lastPart)
-            }
-        }
-    }
+    var labels = munkiLabels(inLaunchctlList: results.output, prefix: LAUNCHD_PREFIX)
 
     if uid == 0 {
         // remove any loginwindow agent labels from the list
@@ -99,8 +78,8 @@ func getMunkiLaunchdLabels(uid: UInt32 = 0) -> [String] {
     return labels
 }
 
-/// Creates and loads the installhelper launch daemon
-func createInstallHelperLaunchDaemon(_ group: String) {
+/// Creates and loads the installhelper launch daemon. Returns true if that worked.
+func createInstallHelperLaunchDaemon(_ group: String) -> Bool {
     // Set name and path based on the value of launchd_group
     let label = INSTALL_HELPER + group
     let launchDaemonPath = "/Library/LaunchDaemons/\(label).plist"
@@ -111,7 +90,8 @@ func createInstallHelperLaunchDaemon(_ group: String) {
 
     // Check to see if launch_daemon_name is already loaded, and stop if so
     if launchdLabels.contains(label) {
-        // Stop the launch daemon
+        // Try to stop the launch daemon. Ignore any error, since there's nothing
+        // we can do about it
         _ = launchctl("bootout", "system/\(label)")
     }
 
@@ -122,41 +102,32 @@ func createInstallHelperLaunchDaemon(_ group: String) {
         "ProgramArguments": ["/usr/local/munki/libexec/installhelper"],
         "RunAtLoad": true,
     ]
-    // write out launchd plist
+    // write out launchd plist, with the owner, group and mode launchd requires.
+    // If that fails there's nothing to load, so stop here
     do {
-        try writePlist(launchDaemon, toFile: launchDaemonPath)
-        // set owner, group and mode to those required
-        // by launchd
-        try FileManager.default.setAttributes(
-            [.ownerAccountID: 0,
-             .groupOwnerAccountID: 0,
-             .posixPermissions: 0o644],
-            ofItemAtPath: launchDaemonPath
-        )
+        try writeLaunchdPlist(launchDaemon, toFile: launchDaemonPath)
     } catch {
         log("ERROR: Could not create plist for launchd job \(label): \(error.localizedDescription)")
+        printStderr("ERROR: Could not create plist for launchd job \(label): \(error.localizedDescription)")
+        return false
     }
     // load the job
     let result = launchctl("bootstrap", "system", launchDaemonPath)
     if result.exitcode != 0 {
-        log("ERROR: launchctl bootstrap error for \(label): \(result.exitcode): \(result.error)")
+        // (the launchctl wrapper has already logged the call and the error)
+        printStderr("ERROR: launchctl bootstrap error for \(label): \(result.exitcode): \(result.error)")
+        return false
     }
+    return true
 }
 
 /// If managedsoftwareupdate is running, wait until it exits before returning
 func waitForManagedSoftwareUpdateToExit() {
-    while true {
-        if let msuPid = anotherManagedsoftwareupdateInstanceRunning() {
-            log(String(repeating: "*", count: 60))
-            log("\(PROG_NAME) is running as pid \(msuPid).")
-            log("Checking again in 10 seconds...")
-            log(String(repeating: "*", count: 60))
-            usleep(10_000_000)
-        } else {
-            break
-        }
-    }
-    log("\(PROG_NAME) is not running, proceeding...")
+    waitUntilNotRunning(
+        PROG_NAME,
+        runningPid: { anotherManagedsoftwareupdateInstanceRunning()?.pid },
+        log: { log($0) }
+    )
 }
 
 /// get a list of Munki launchd plists (either LaunchAgents or LaunchDaemons)
@@ -167,7 +138,7 @@ func getMunkiLaunchdPlists(_ type: String) -> [String] {
     var launchdItems: [String] = []
     let items = (try? FileManager.default.contentsOfDirectory(atPath: "/Library/\(type)")) ?? []
     for name in items {
-        if fnmatch("\(LAUNCHD_PREFIX)*.plist", name, 0) == 0 {
+        if isMunkiLaunchdPlistName(name, prefix: LAUNCHD_PREFIX) {
             launchdItems.append("/Library/\(type)/\(name)")
         }
     }
@@ -182,31 +153,9 @@ func getLaunchdLabel(_ launchAgentPath: String) -> String? {
     return agentContent["Label"] as? String
 }
 
-/// Used to help us identify loginwindow launchd plists
-enum LaunchAgentType {
-    case invalid
-    case loginwindow
-    case user
-}
-
-/// This attempts to tell the difference between loginwindow agents and normal user agents
-/// agents can actually have multiple types, but Munki itself only has normal user agents ("Aqua") and
-/// loginwindow agents, so this implementation is a bit simplistic
+/// Reads the launchd plist at launchAgentPath and tells loginwindow agents from normal user agents
 func getLaunchAgentType(_ launchAgentPath: String) -> LaunchAgentType {
-    guard let agentContent = try? readPlist(fromFile: launchAgentPath) as? PlistDict, agentContent["Label"] is String else {
-        return .invalid
-    }
-    if let sessionType = agentContent["LimitLoadToSessionType"] as? String,
-       sessionType == "LoginWindow"
-    {
-        return .loginwindow
-    }
-    if let sessionTypes = agentContent["LimitLoadToSessionType"] as? [String],
-       sessionTypes.contains("LoginWindow")
-    {
-        return .loginwindow
-    }
-    return .user
+    return launchAgentType(forPlist: try? readPlist(fromFile: launchAgentPath) as? PlistDict)
 }
 
 /// Return an array of pathnames for Munki LaunchDaemons
@@ -255,31 +204,21 @@ func reloadUserLaunchAgents(group: String) {
     for uid in uids {
         log("Processing LaunchAgents for \(userNameFromUID(uid))")
         // first, unload active Munki jobs
-        var activeAgentLabels = getMunkiLaunchdLabels(uid: uid)
-        if group == "appusage" {
-            activeAgentLabels = activeAgentLabels.filter { $0 == APPUSAGE_AGENT }
-        }
-        if group == "launchd" {
-            // unload everything but APPUSAGE_AGENT
-            activeAgentLabels = activeAgentLabels.filter { $0 != APPUSAGE_AGENT }
-        }
+        let activeAgentLabels = launchdLabelsToUnload(
+            group: group,
+            activeLabels: getMunkiLaunchdLabels(uid: uid),
+            appUsageLabel: APPUSAGE_AGENT
+        )
         for label in activeAgentLabels {
             log("Stopping agent \(label)")
             _ = launchctl("bootout", "gui/\(String(uid))/\(label)")
         }
         // second, load jobs from the munki launch agent plists
-        let APPUSAGE_PLIST = "/Library/LaunchAgents/\(APPUSAGE_AGENT).plist"
-        var plists = getMunkiUserLaunchAgentPlists()
-        if group == "appusage",
-           // only load APPUSAGE_PLIST
-           plists.contains(APPUSAGE_PLIST)
-        {
-            plists = [APPUSAGE_PLIST]
-        }
-        if group == "launchd" {
-            // load all agent plists _except_ APPUSAGE_PLIST
-            plists.removeAll { $0 == APPUSAGE_PLIST }
-        }
+        let plists = launchdPlistsToLoad(
+            group: group,
+            availablePlists: getMunkiUserLaunchAgentPlists(),
+            appUsagePlist: "/Library/LaunchAgents/\(APPUSAGE_AGENT).plist"
+        )
         for plist in plists {
             if let label = getLaunchdLabel(plist) {
                 // enable the job
@@ -291,11 +230,6 @@ func reloadUserLaunchAgents(group: String) {
             }
         }
     }
-}
-
-/// Returns console user (the current GUI user)
-private func getConsoleUser() -> String {
-    return SCDynamicStoreCopyConsoleUser(nil, nil, nil) as? String ?? ""
 }
 
 /// Reload Munki loginwindow agents if needed
@@ -330,34 +264,24 @@ func reloadMunkiLoginwindowLaunchAgents() {
 func reloadLaunchDaemons(group: String) {
     log("Processing launch daemons")
     // first, unload active Munki jobs
-    var activeDaemonLabels = getMunkiLaunchdLabels()
-    if group == "appusage" {
-        // we should only unload APPUSAGE_DAEMON if it's active
-        activeDaemonLabels = activeDaemonLabels.filter { $0 == APPUSAGE_DAEMON }
-    }
-    if group == "launchd" {
-        // unload all Munki jobs _except_ APPUSAGE_DAEMON and our installhelper jobs
-        activeDaemonLabels.removeAll {
-            $0.hasPrefix(INSTALL_HELPER) || $0 == APPUSAGE_DAEMON
-        }
-    }
+    // (never our own installhelper jobs, or we'd stop ourselves)
+    let activeDaemonLabels = launchdLabelsToUnload(
+        group: group,
+        activeLabels: getMunkiLaunchdLabels(),
+        appUsageLabel: APPUSAGE_DAEMON,
+        protectedPrefix: INSTALL_HELPER
+    )
     for label in activeDaemonLabels {
         log("Stopping launch daemon \(label)")
         _ = launchctl("bootout", "system/\(label)")
     }
     // second, load jobs from the munki launch daemon plists
-    let APPUSAGE_PLIST = "/Library/LaunchDaemons/\(APPUSAGE_DAEMON).plist"
-    var plists = getMunkiLaunchDaemonPlists()
-    if group == "appusage",
-       // only load APPUSAGE_PLIST
-       plists.contains(APPUSAGE_PLIST)
-    {
-        plists = [APPUSAGE_PLIST]
-    }
-    if group == "launchd" {
-        // load all daemon plists _except_ APPUSAGE_PLIST and our installhelper plists
-        plists.removeAll { $0 == APPUSAGE_PLIST || $0.contains(INSTALL_HELPER) }
-    }
+    let plists = launchdPlistsToLoad(
+        group: group,
+        availablePlists: getMunkiLaunchDaemonPlists(),
+        appUsagePlist: "/Library/LaunchDaemons/\(APPUSAGE_DAEMON).plist",
+        protectedFragment: INSTALL_HELPER
+    )
     for plist in plists {
         if let label = getLaunchdLabel(plist) {
             // enable the job
@@ -402,7 +326,7 @@ func main() {
     // check to see if we"re root
     if NSUserName() != "root" {
         printStderr("You must run this as root!")
-        exit(-1)
+        exit(1)
     }
 
     rotateLog(LOGFILENAME, ifLargerThan: 1_000_000)
@@ -427,12 +351,14 @@ func main() {
         log("ERROR: Unknown launchd group: \(group)")
         printStderr("ERROR: Unknown launchd group: \(group)")
         printStderr("Must be one of \(VALID_GROUPS.joined(separator: ", "))")
-        exit(-1)
+        exit(1)
     }
 
     if manualLaunch {
         log("Launched manually - arg: \(group)")
-        createInstallHelperLaunchDaemon(group)
+        if !createInstallHelperLaunchDaemon(group) {
+            exit(1)
+        }
     } else {
         log("Launched via launchd - arg: \(group)")
         reloadMunkiLaunchdJobs(group)

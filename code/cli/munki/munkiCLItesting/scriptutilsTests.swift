@@ -33,6 +33,13 @@ private let SLEEP_SCRIPT_TEXT = """
 sleep 5
 """
 
+/// runs much longer than any timeout we test with, so that when many tests are running and our checks
+/// on the script run late, it is still running when we get to check
+private let LONG_SLEEP_SCRIPT_TEXT = """
+#!/bin/sh
+sleep 30
+"""
+
 private let PKGINFO: PlistDict = [
     "postinstall_script": """
     #!/bin/sh
@@ -95,7 +102,7 @@ struct runScriptAndReturnResultsTests {
     @Test func timesOut() async throws {
         let filePath = try #require(tempFile(), "Can't get a temp file path")
         let success = createExecutableFile(
-            atPath: filePath, withStringContents: SLEEP_SCRIPT_TEXT
+            atPath: filePath, withStringContents: LONG_SLEEP_SCRIPT_TEXT
         )
         try #require(success, "Expected to create a file at \(filePath)")
         let results = await runScriptAndReturnResults(
@@ -135,5 +142,49 @@ struct runEmbeddedScriptAndReturnResultsTests {
         )
         #expect(results.exitcode == 0)
         #expect(results.output == "1.0")
+    }
+
+    @Test func aScriptThatCantRunIsAnError() async {
+        let results = await runEmbeddedScriptAndReturnResults(
+            name: "version_script", pkginfo: ["name": "Foo", "version_script": "/bin/echo 1.0\n"], suppressError: true
+        )
+        #expect(results.exitcode == -1)
+        #expect(results.output.isEmpty)
+        #expect(results.error == "Invalid version_script for Foo: it does not start with #!, so it will not run.")
+    }
+
+    @Test func aWindowsLineEndingAfterAnInterpreterArgumentStillRuns() async {
+        let results = await runEmbeddedScriptAndReturnResults(
+            name: "version_script", pkginfo: ["name": "Foo", "version_script": "#!/bin/zsh -f\r\n/bin/echo 1.0\n"]
+        )
+        #expect(results.exitcode == 0)
+        #expect(results.output == "1.0")
+    }
+}
+
+struct scriptProblemTests {
+    @Test func aScriptHasToStartWithAShebang() {
+        for script in ["", "echo hi\n", "#/bin/sh\n", "\n#!/bin/sh\n", " #!/bin/sh\n"] {
+            #expect(scriptProblem(script)?.contains("does not start with #!") == true, "\(script.debugDescription)")
+        }
+    }
+
+    @Test func aWindowsLineEndingCantBePartOfTheInterpretersPath() {
+        for script in ["#!/bin/sh\r\necho hi\r\n", "#! /bin/sh\r\necho hi\r\n", "#!/bin/sh\r"] {
+            #expect(scriptProblem(script)?.contains("Windows line ending") == true, "\(script.debugDescription)")
+        }
+    }
+
+    @Test func aWindowsLineEndingInAnArgumentIsOnlyAProblemIfStrict() {
+        for script in ["#!/usr/bin/env python3\r\n", "#!/bin/sh -e\r\n", "#!/bin/bash \r\n", "#!/usr/bin/perl -w\r\nexit 0;\r\n"] {
+            #expect(scriptProblem(script) == nil, "\(script.debugDescription)")
+            #expect(scriptProblem(script, strict: true)?.contains("might not run") == true, "\(script.debugDescription)")
+        }
+    }
+
+    @Test func otherScriptsAreFine() {
+        for script in ["#!/bin/sh\nexit 0\n", "#!/opt/custom/python", "#! /bin/zsh -f\n", "#!/bin/sh\nprintf 'a\r\n'\n"] {
+            #expect(scriptProblem(script, strict: true) == nil, "\(script.debugDescription)")
+        }
     }
 }

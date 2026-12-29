@@ -332,7 +332,7 @@ struct dataAvailableTests {
         #expect(dataAvailable(socket: pair.server.fd, timeout: Int.max))
     }
 
-    // These crashed the whole process: "Not enough bits to represent the passed value"
+    /// These crashed the whole process: "Not enough bits to represent the passed value"
     @Test func worksForADescriptorWhoseBit31IsSet() throws {
         let pair = try SocketPair(serverDescriptor: .bit31Set)
         defer { pair.closeClient() }
@@ -369,4 +369,3 @@ struct dataAvailableTests {
         #expect(data == request)
     }
 }
-

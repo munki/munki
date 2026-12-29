@@ -102,11 +102,18 @@ func convertIconToPNG(iconPath: String,
     return false
 }
 
-/// Finds the icon file for app_path. Returns a path or nil
+/// Finds the icon file for app_path. Returns a path or nil.
+/// The app is not trusted. Its Info.plist names the icon file and its files can be symlinks, so
+/// anything that doesn't resolve to a place inside the app bundle is ignored. Otherwise an
+/// app could make us read (and then upload) an image from anywhere on this machine.
 func findIconForApp(_ appPath: String) -> String? {
     guard pathIsDirectory(appPath, followSymlinks: true) else { return nil }
     let infoPlistPath = (appPath as NSString).appendingPathComponent("Contents/Info.plist")
-    guard let info = try? readPlist(fromFile: infoPlistPath) as? PlistDict else { return nil }
+    guard pathResolvesInside(infoPlistPath, directory: appPath),
+          let info = try? readPlist(fromFile: infoPlistPath) as? PlistDict
+    else {
+        return nil
+    }
     let appName = (appPath as NSString).lastPathComponent
     var iconFilename = info["CFBundleIconFile"] as? String ?? info["CFBundleIconName"] as? String ?? appName
     if (iconFilename as NSString).pathExtension.isEmpty {
@@ -115,14 +122,81 @@ func findIconForApp(_ appPath: String) -> String? {
     let iconPath = (appPath as NSString).appendingPathComponent(
         "Contents/Resources/\(iconFilename)"
     )
-    if pathIsRegularFile(iconPath) || pathIsSymlink(iconPath) {
-        return iconPath
+    guard pathIsRegularFile(iconPath) || pathIsSymlink(iconPath) else {
+        return nil
     }
-    return nil
+    guard pathResolvesInside(iconPath, directory: appPath) else {
+        // either it's a dangling symlink, or it points outside the app
+        if canonicalPath(iconPath) != nil {
+            printStderr("Ignoring icon outside the application: \(printableArchiveMemberName(iconPath))")
+        }
+        return nil
+    }
+    return iconPath
 }
 
-/// Extracts application Info.plist and .icns files into target_dir from a package archive file.
-/// Returns the result code of the pax extract operation.
+// MARK: extracting application bits from package archives
+
+/// Returns true if `name` is a safe name for an archive member to have: it is not empty or
+/// absolute, has no ".." component, and has no control characters (which includes newlines,
+/// which would make a listing that has one name per line ambiguous).
+func isSafeArchiveMemberName(_ name: String) -> Bool {
+    if name.isEmpty || name.hasPrefix("/") {
+        return false
+    }
+    if name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+        return false
+    }
+    return !name.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+}
+
+/// Returns `name` in a form that's safe to print: control characters (such as terminal escape
+/// sequences and newlines) are replaced, and long names are cut short
+private func printableArchiveMemberName(_ name: String) -> String {
+    let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.prefix(100).map {
+        ($0.value < 0x20 || $0.value == 0x7F) ? "?" : $0
+    }))
+    return name.unicodeScalars.count > 100 ? cleaned + "..." : cleaned
+}
+
+/// The archive members we want: the Info.plist and the .icns files of applications.
+/// (The same members `*.app/Contents/Info.plist` and `*.app/Contents/Resources/*.icns` match.)
+private let appBitsMemberRegex = try! NSRegularExpression(
+    pattern: #"^(.*\.app/Contents/Info\.plist|.*\.app/Contents/Resources/.*\.icns)$"#
+)
+
+/// Returns the names from `memberNames` that are application Info.plists and icons
+func selectAppBitsMembers(_ memberNames: [String]) -> [String] {
+    return memberNames.filter {
+        appBitsMemberRegex.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil
+    }
+}
+
+/// Returns `name` as a pax pattern that matches only that exact name.
+/// pax doesn't support backslash escapes, but a glob character inside a bracket
+/// expression is taken literally.
+func paxPattern(matchingExactly name: String) -> String {
+    var pattern = ""
+    for character in name {
+        switch character {
+        case "[": pattern += "[[]"
+        case "*": pattern += "[*]"
+        case "?": pattern += "[?]"
+        case "\\": pattern += "[\\]"
+        default: pattern.append(character)
+        }
+    }
+    return pattern
+}
+
+/// Extracts application Info.plist and .icns files into exportDir from a package archive file
+/// (a pax/cpio archive, or an Apple Archive). The archive is not trusted, so:
+/// - its member names are listed first, and if any is unsafe (see isSafeArchiveMemberName)
+///   the archive is refused entirely, because no real package has such names;
+/// - only the members we want are extracted, each by its exact name, never by pattern.
+/// Returns 0 on success, -999 if there's no archive, -998 if there's no exportDir, -997 if
+/// the archive's contents can't be listed, -996 if it has unsafe names, or the exit code of
+/// the tool that failed to extract.
 func extractAppBitsFromPkgArchive(_ archivePath: String, exportDir: String) -> Int {
     if !pathIsRegularFile(archivePath) {
         return -999
@@ -130,29 +204,76 @@ func extractAppBitsFromPkgArchive(_ archivePath: String, exportDir: String) -> I
     if !pathIsDirectory(exportDir) {
         return -998
     }
-    let filemanager = FileManager.default
-    let originalWorkingDir = filemanager.currentDirectoryPath
-    filemanager.changeCurrentDirectoryPath(exportDir)
-    var result = runCLI(
-        "/bin/pax",
-        arguments: ["-rzf",
-                    archivePath,
-                    "*.app/Contents/Info.plist",
-                    "*.app/Contents/Resources/*.icns"]
-    )
-    if result.exitcode != 0, pathExists("/usr/bin/aa") {
-        // pax failed. Maybe this Payload is an Apple Archive
-        result = runCLI(
-            "/usr/bin/aa",
-            arguments: ["extract",
-                        "-i", archivePath,
-                        "-include-regex", "\\.app/Contents/Info.plist",
-                        "-include-regex", "\\.app/Contents/Resources/.*\\.icns",
-                        "-d", "."]
-        )
+
+    // 1. list what's in the archive, with pax or, if that can't read it, as an Apple Archive
+    enum ArchiveTool { case pax, aa }
+    var tool = ArchiveTool.pax
+    var listing = runCLI("/bin/pax", arguments: ["-zf", archivePath])
+    if listing.exitcode != 0 || !listing.outputComplete, pathExists("/usr/bin/aa") {
+        tool = .aa
+        listing = runCLI("/usr/bin/aa", arguments: ["list", "-i", archivePath])
     }
-    filemanager.changeCurrentDirectoryPath(originalWorkingDir)
-    return result.exitcode
+    // a partial listing could hide an unsafe name
+    if listing.exitcode != 0 || !listing.outputComplete {
+        return -997
+    }
+    let memberNames = listing.output.components(separatedBy: "\n").filter { !$0.isEmpty }
+
+    // 2. refuse the whole archive if any name is unsafe
+    if let unsafeName = memberNames.first(where: { !isSafeArchiveMemberName($0) }) {
+        printStderr("Refusing to extract \(archivePath): it has an unsafe path: \(printableArchiveMemberName(unsafeName))")
+        return -996
+    }
+
+    // 3. extract only the members we want, by exact name, a few at a time
+    let wanted = selectAppBitsMembers(memberNames)
+    for chunkStart in stride(from: 0, to: wanted.count, by: 200) {
+        let chunk = wanted[chunkStart ..< min(chunkStart + 200, wanted.count)]
+        let result: CLIResults = switch tool {
+        case .pax:
+            // pax extracts into the directory it is run in. Run it from a shell that changes
+            // to exportDir first, so we don't change this process's working directory.
+            // ("$@" passes the names through without the shell interpreting them.)
+            runCLI(
+                "/bin/sh",
+                arguments: ["-c", "cd -- \"$1\" || exit 99; shift; exec /bin/pax \"$@\"", "sh", exportDir,
+                            "-rzf", archivePath, "--"] + chunk.map { paxPattern(matchingExactly: $0) }
+            )
+        case .aa:
+            runCLI(
+                "/usr/bin/aa",
+                arguments: ["extract", "-i", archivePath, "-d", exportDir]
+                    + chunk.flatMap { ["-include-path", $0] }
+            )
+        }
+        if result.exitcode != 0 {
+            return result.exitcode
+        }
+    }
+    return 0
+}
+
+/// `pkgutil --bom` extracts a package's BOMs into a new temporary directory named like
+/// "Foo.pkg.boms.AbC123" and leaves it to us to remove. Given the path of one of those BOMs,
+/// returns that directory, or nil if the BOM isn't in a directory with that name.
+/// (The BOM is in it directly, or in a directory for a component of a distribution package.)
+func pkgutilBomDirectory(for bomPath: String, pkgPath: String) -> String? {
+    let escapedName = NSRegularExpression.escapedPattern(for: (pkgPath as NSString).lastPathComponent)
+    guard let nameRegex = try? NSRegularExpression(pattern: "^\(escapedName)\\.boms\\.[A-Za-z0-9]+$") else {
+        return nil
+    }
+    var directory = (bomPath as NSString).deletingLastPathComponent
+    for _ in 0 ..< 3 {
+        if directory.isEmpty || directory == "/" {
+            return nil
+        }
+        let name = (directory as NSString).lastPathComponent
+        if nameRegex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil {
+            return directory
+        }
+        directory = (directory as NSString).deletingLastPathComponent
+    }
+    return nil
 }
 
 /// Extracts application icons from a flat package.
@@ -164,6 +285,14 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
         return [String]()
     }
     let bomFilePaths = result.output.components(separatedBy: .newlines)
+    defer {
+        // pkgutil left the BOMs in a temporary directory for us to clean up
+        for directory in Set(bomFilePaths.compactMap { pkgutilBomDirectory(for: $0, pkgPath: pkgPath) }) {
+            if pathIsDirectory(directory) {
+                try? FileManager.default.removeItem(atPath: directory)
+            }
+        }
+    }
     var pkgDict = [String: [String]]()
     for bomFile in bomFilePaths {
         // bomfile path is of the form:
@@ -205,11 +334,13 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
             "/usr/sbin/pkgutil", arguments: ["--expand", pkgPath, expandedPkgPath]
         )
         if expandResult.exitcode == 0 {
-            for pkg in pkgDict.keys {
+            // (sorted: a dictionary's order changes from run to run, and the order the icons are
+            // found in decides their names, like Foo_1 and Foo_2)
+            for pkg in pkgDict.keys.sorted() {
                 let archivePath = (expandedPkgPath as NSString).appendingPathComponent("\(pkg)/Payload")
                 let err = extractAppBitsFromPkgArchive(archivePath, exportDir: exportTmp)
                 if err == 0 {
-                    if let infoPaths = pkgDict[pkg] {
+                    if let infoPaths = pkgDict[pkg]?.sorted() {
                         for infoPath in infoPaths {
                             let fullPath = (exportTmp as NSString).appendingPathComponent(infoPath)
                             let appPath = ((fullPath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
@@ -219,7 +350,7 @@ func extractAppIconsFromFlatPkg(_ pkgPath: String) -> [String] {
                         }
                     }
                 } else {
-                    printStderr("pax could not read files from \(archivePath)")
+                    printStderr("Could not extract application icons from \(archivePath)")
                     return iconPaths
                 }
             }
@@ -263,7 +394,7 @@ func findInfoPlistPathsInBundlePkg(_ pkgPath: String) -> [String: [String]] {
             let filemanager = FileManager.default
             let dirEnum = filemanager.enumerator(atPath: pkgContentsDir)
             while let file = dirEnum?.nextObject() as? String {
-                if file.hasSuffix(".pkg"), file.hasSuffix(".mpkg") {
+                if file.hasSuffix(".pkg") || file.hasSuffix(".mpkg") {
                     let fullPath = (pkgContentsDir as NSString).appendingPathComponent(file)
                     pkgs.append(fullPath)
                 }
@@ -283,12 +414,13 @@ func extractAppIconsFromBundlePkg(_ pkgPath: String) -> [String] {
     var iconPaths = [String]()
     let pkgDict = findInfoPlistPathsInBundlePkg(pkgPath)
     if let exportTmp = TempDir.shared.makeTempDir() {
-        for pkg in pkgDict.keys {
+        // (sorted so the icons come back in the same order every time; see extractAppIconsFromFlatPkg)
+        for pkg in pkgDict.keys.sorted() {
             let archivePath = (pkg as NSString).appendingPathComponent("Contents/Archive.pax.gz")
             if pathIsRegularFile(archivePath) {
                 let err = extractAppBitsFromPkgArchive(archivePath, exportDir: exportTmp)
                 if err == 0,
-                   let infoPaths = pkgDict[pkg]
+                   let infoPaths = pkgDict[pkg]?.sorted()
                 {
                     for infoPath in infoPaths {
                         let fullPath = ((exportTmp as NSString).appendingPathComponent(infoPath) as NSString).standardizingPath

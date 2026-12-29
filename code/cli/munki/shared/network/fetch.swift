@@ -57,7 +57,7 @@ func storeCachedChecksum(toPath path: String, hash: String? = nil) -> String? {
     let fhash: String = if let hash {
         hash
     } else {
-        sha256hash(file: path)
+        sha256hash(file: path) ?? ""
     }
     if fhash.count == 64, let data = fhash.data(using: .utf8) {
         do {
@@ -98,7 +98,7 @@ func verifySoftwarePackageIntegrity(_ path: String, expectedHash: String, always
     let itemName = (path as NSString).lastPathComponent
     var calculatedHash = ""
     if alwaysHash {
-        calculatedHash = sha256hash(file: path)
+        calculatedHash = sha256hash(file: path) ?? ""
     }
     switch mode.lowercased() {
     case "none":
@@ -108,7 +108,8 @@ func verifySoftwarePackageIntegrity(_ path: String, expectedHash: String, always
         if !expectedHash.isEmpty {
             display.minorStatus("Verifying package integrity...")
             if calculatedHash.isEmpty {
-                calculatedHash = sha256hash(file: path)
+                // (if the file can't be read the hash stays empty, and fails to match)
+                calculatedHash = sha256hash(file: path) ?? ""
             }
             if expectedHash == calculatedHash {
                 return (true, calculatedHash)
@@ -313,7 +314,15 @@ func getURL(
             debugKeychainOutput()
         }
         display.detail("Headers: \(session.headers ?? [:])")
-        if pathExists(tempDownloadPath) {
+        // keep a partial download if we can resume it on the next attempt, unless we got
+        // no usable response when we tried to resume, since that could happen every time
+        let badResponseErrors: [URLError.Code] = [.networkConnectionLost, .badServerResponse, .cannotParseResponse]
+        let resumeFailed = if session.resume, session.status == 0, let urlError = error as? URLError {
+            badResponseErrors.contains(urlError.code)
+        } else {
+            false
+        }
+        if !resume || resumeFailed, pathExists(tempDownloadPath) {
             try? FileManager.default.removeItem(atPath: tempDownloadPath)
         }
         throw FetchError.connection(errorCode: errorCode, description: errorDescription)

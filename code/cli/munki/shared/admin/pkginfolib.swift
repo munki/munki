@@ -56,7 +56,11 @@ func createPkgInfoFromPkg(_ pkgpath: String,
                 let filesize = (attributes as NSDictionary).fileSize()
                 info["installer_item_size"] = Int(filesize / 1024)
             }
-            info["installer_item_hash"] = sha256hash(file: pkgpath)
+            if let hash = sha256hash(file: pkgpath) {
+                info["installer_item_hash"] = hash
+            } else {
+                printStderr("WARNING: Could not read \(pkgpath) to get its hash.")
+            }
         }
     }
     return info
@@ -121,13 +125,42 @@ func createInstallsItem(_ itempath: String) -> PlistDict {
         // or just a simple file or directory
         info["type"] = "file"
         if pathIsRegularFile(itempath) || pathIsSymlink(itempath) {
-            info["md5checksum"] = md5hash(file: itempath)
+            if let checksum = md5hash(file: itempath) {
+                info["md5checksum"] = checksum
+            } else if !pathIsDirectory(itempath, followSymlinks: true) {
+                // (leaving the key out; an empty checksum would never match, and the item would
+                // always look different from what's installed)
+                printStderr("WARNING: Could not read \(itempath) to get its checksum. The 'installs' item will only check that it exists.")
+            }
         }
     }
     if !info.isEmpty {
         info["path"] = itempath
     }
     return info
+}
+
+/// Makes an "installs" item for each of the paths given with --file that exists.
+/// Returns the items, and the paths that don't exist (which are left out).
+func createInstallsItems(forFiles files: [String]) -> (items: [PlistDict], missing: [String]) {
+    var items = [PlistDict]()
+    var missing = [String]()
+    for var file in files {
+        if file != "/", file.hasSuffix("/") {
+            file.removeLast()
+        }
+        if FileManager.default.fileExists(atPath: file) {
+            items.append(createInstallsItem(file))
+        } else {
+            missing.append(file)
+        }
+    }
+    return (items, missing)
+}
+
+/// The warning for a path given with --file that doesn't exist
+func missingInstallsItemWarning(_ path: String) -> String {
+    return "WARNING: \(path) was given with --file, but it doesn't exist, so it is not in the 'installs' array."
 }
 
 /// Returns names of applications found directly inside a directory
@@ -237,6 +270,10 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
     var dragNDropItem = ""
     var installsitem = PlistDict()
     if let item = options.dmg.item {
+        // (the command line options are checked for this too; this is for anything else that makes options)
+        guard isPathInsideDiskImage(item) else {
+            throw MunkiError("\(item) is not an item inside the disk image: it can't contain '..'")
+        }
         dragNDropItem = item
     } else {
         // no item specified; look for an application at root of mounted dmg
@@ -362,7 +399,7 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
     return info
 }
 
-/// Mounts a disk image if it"s not already mounted
+/// Mounts a disk image if it's not already mounted
 /// Builds pkginfo for the first installer item found at the root level,
 /// or a specific one if specified by options.pkgname or options.item
 /// Unmounts the disk image if it wasn't already mounted
@@ -370,20 +407,54 @@ func createPkgInfoFromDmg(_ dmgpath: String,
                           options: PkginfoOptions) throws -> PlistDict
 {
     var info = PlistDict()
-    let wasAlreadyMounted = diskImageIsMounted(dmgpath)
+    // Use the mount point of the image if it's already mounted (and leave it mounted). We only
+    // eject what we mount, so we need to know that from the one look we take at what's mounted.
+    // (A listing of what's mounted can leave an image out now and then if other disk image operations
+    // are going on at that moment, so before deciding it isn't mounted we look again.)
+    var existingMountpoint = mountPointForDiskImage(dmgpath)
+    // getting this info sometimes fails when several disk image operations are happening at the
+    // same time, so if we get nothing, try again after a short wait
+    if existingMountpoint == nil {
+        usleep(250_000)
+        existingMountpoint = mountPointForDiskImage(dmgpath)
+    }
+    let wasAlreadyMounted = existingMountpoint != nil
     var mountpoint = ""
-    do {
-        mountpoint = try mountdmg(dmgpath, useExistingMounts: true)
-    } catch let error as MunkiError {
-        throw MunkiError("Could not mount \(dmgpath): \(error.description)")
+    if let existingMountpoint {
+        mountpoint = existingMountpoint
+    } else {
+        do {
+            mountpoint = try mountdmg(dmgpath)
+        } catch let error as MunkiError {
+            throw MunkiError("Could not mount \(dmgpath): \(error.description)")
+        }
     }
     guard !mountpoint.isEmpty else {
         throw MunkiError("No mountpoint for \(dmgpath)")
     }
+    // eject the dmg when we're done, even if we're leaving because of an error
+    defer {
+        if !wasAlreadyMounted {
+            do {
+                try unmountdmg(mountpoint)
+            } catch {
+                printStderr(error.localizedDescription)
+            }
+        }
+    }
     if let pkgname = options.pkg.pkgname {
         // a package was specified
         let pkgpath = (mountpoint as NSString).appendingPathComponent(pkgname)
+        if !hasValidPackageExt(pkgname) {
+            throw MunkiError("\(pkgname) is not a package: its name must end in .pkg or .mpkg")
+        }
+        if !FileManager.default.fileExists(atPath: pkgpath) {
+            throw MunkiError("There is no package named \(pkgname) on \(dmgpath)")
+        }
         info = try createPkgInfoFromPkg(pkgpath, options: options)
+        if info.isEmpty {
+            throw MunkiError("\(pkgname) on \(dmgpath) doesn't appear to be a valid installer item.")
+        }
         info["package_path"] = pkgname
     } else if options.dmg.item == nil {
         // look for first package at the root of the mounted dmg
@@ -399,10 +470,12 @@ func createPkgInfoFromDmg(_ dmgpath: String,
     }
     if info.isEmpty {
         // maybe this is a drag-n-drop disk image
-        if let dragNDropInfo = try? createPkgInfoForDragNDrop(
-            mountpoint, options: options
-        ) {
-            info = dragNDropInfo
+        do {
+            info = try createPkgInfoForDragNDrop(mountpoint, options: options)
+        } catch {
+            // say why, as that's the most useful thing we know
+            let reason = (error as? MunkiError)?.description ?? error.localizedDescription
+            throw MunkiError("Could not find a supported installer item in \(dmgpath): \(reason)")
         }
     }
     if !info.isEmpty {
@@ -411,14 +484,10 @@ func createPkgInfoFromDmg(_ dmgpath: String,
             let filesize = (attributes as NSDictionary).fileSize()
             info["installer_item_size"] = Int(filesize / 1024)
         }
-        info["installer_item_hash"] = sha256hash(file: dmgpath)
-    }
-    // eject the dmg
-    if !wasAlreadyMounted {
-        do {
-            try unmountdmg(mountpoint)
-        } catch {
-            printStderr(error.localizedDescription)
+        if let hash = sha256hash(file: dmgpath) {
+            info["installer_item_hash"] = hash
+        } else {
+            printStderr("WARNING: Could not read \(dmgpath) to get its hash.")
         }
     }
     return info
@@ -434,19 +503,60 @@ func readFileOrString(_ fileNameOrString: String) throws -> String {
     return try fileContents(fileNameOrString)
 }
 
-/// If path appears to be inside the repo's pkgs directory, return a path relative to the pkgs dir
-/// Otherwise, return the basename
-func repoPkgPath(_ path: String) -> String {
-    let absPath = getAbsolutePath(path)
-    if let repourl = adminPref("repo_url") as? String,
-       let url = URL(string: repourl),
-       url.scheme == "file"
-    {
-        let repoPkgsPath = (url.path as NSString).appendingPathComponent("pkgs")
-        if absPath.hasPrefix(repoPkgsPath) {
-            // return portion of absPath after /pkgs/
-            let pkgsPath = absPath.components(separatedBy: "/").drop(while: { $0 != "pkgs" })
-            return pkgsPath.dropFirst().joined(separator: "/")
+/// Returns the part of `path` below `directory`, or nil if `path` isn't inside it (or is it).
+/// Whole path components are compared, so "/repo/pkgs-old/x" is not inside "/repo/pkgs".
+func pathRelative(_ path: String, toDirectory directory: String) -> String? {
+    let pathComponents = path.split(separator: "/", omittingEmptySubsequences: true)
+    let directoryComponents = directory.split(separator: "/", omittingEmptySubsequences: true)
+    guard pathComponents.count > directoryComponents.count,
+          Array(pathComponents.prefix(directoryComponents.count)) == directoryComponents
+    else {
+        return nil
+    }
+    return pathComponents.dropFirst(directoryComponents.count).joined(separator: "/")
+}
+
+/// Returns the part of `path` below the closest directory named "pkgs" that contains it, or nil
+/// if there isn't one. (The closest, so a repo whose own path has a "pkgs" in it works.)
+func pathBelowNearestPkgsDirectory(_ path: String) -> String? {
+    let components = path.split(separator: "/", omittingEmptySubsequences: true)
+    guard components.count > 1 else { return nil }
+    // the last component is the item itself; look at the directories above it, closest first
+    for index in stride(from: components.count - 2, through: 0, by: -1) where components[index] == "pkgs" {
+        return components.dropFirst(index + 1).joined(separator: "/")
+    }
+    return nil
+}
+
+/// Returns the location to record in a pkginfo for an installer or uninstaller item: the path of the
+/// item below the repo's pkgs directory, or just its name if it isn't in one.
+/// The pkgs directory is the one in the repo given by `repoURL` if that's a file URL; and otherwise
+/// (a repo on a share mounted under /Volumes, a repo that isn't configured, ...) the closest directory
+/// above the item that is named "pkgs". Symlinks in the item's directories are resolved to compare
+/// the paths, but not the item itself, since a symlink in pkgs is where the repo has it.
+func repoPkgPath(_ path: String, repoURL: String? = adminPref("repo_url") as? String) -> String {
+    let standardized = ((path as NSString).isAbsolutePath
+        ? path
+        : (FileManager.default.currentDirectoryPath as NSString).appendingPathComponent(path) as String)
+    let absPath = (standardized as NSString).standardizingPath
+    let resolvedParent = ((absPath as NSString).deletingLastPathComponent as NSString).resolvingSymlinksInPath
+    let resolvedPath = (resolvedParent as NSString).appendingPathComponent((absPath as NSString).lastPathComponent)
+    let itemPaths = [absPath, resolvedPath]
+
+    if let repoURL, let url = URL(string: repoURL), url.scheme == "file" {
+        let pkgsDirectory = (url.path as NSString).appendingPathComponent("pkgs")
+        let directories = [pkgsDirectory, (pkgsDirectory as NSString).resolvingSymlinksInPath]
+        for itemPath in itemPaths {
+            for directory in directories {
+                if let relative = pathRelative(itemPath, toDirectory: directory) {
+                    return relative
+                }
+            }
+        }
+    }
+    for itemPath in itemPaths {
+        if let relative = pathBelowNearestPkgsDirectory(itemPath) {
+            return relative
         }
     }
     return (path as NSString).lastPathComponent
@@ -486,6 +596,24 @@ func fileContents(_ path: String) throws -> String {
     }
 }
 
+/// return contents of the script at path, or throw an error if it couldn't be run
+func scriptContents(_ path: String) throws -> String {
+    let script = try fileContents(path)
+    if let problem = scriptProblem(script, strict: true) {
+        throw MunkiError("\(path) is not a valid script: \(problem)")
+    }
+    return script
+}
+
+/// Returns the minimum Munki version a pkginfo should require, given the one it requires now (if any)
+/// and the oldest version that can use what's in it: the current one unless that is older.
+func minimumMunkiVersion(atLeast required: String, current: String?) -> String {
+    guard let current, MunkiVersion(current) >= MunkiVersion(required) else {
+        return required
+    }
+    return current
+}
+
 /// Return a pkginfo dictionary for installeritem
 func makepkginfo(_ filepath: String?,
                  options: PkginfoOptions) throws -> PlistDict
@@ -513,9 +641,13 @@ func makepkginfo(_ filepath: String?,
             if pkginfo.isEmpty {
                 throw MunkiError("Could not find a supported installer item in \(installeritem)")
             }
-            if dmgIsWritable(installeritem), options.hidden.printWarnings {
-                printStderr("WARNING: \(installeritem) is a writable disk image. Checksum verification is not supported.")
-                pkginfo["installer_item_hash"] = "N/A"
+            if dmgIsWritable(installeritem) {
+                // A writable image changes whenever it's mounted, so a hash of it would never match
+                // later. Leave it out (a value like "N/A" would just fail clients' integrity checks).
+                pkginfo["installer_item_hash"] = nil
+                if options.hidden.printWarnings {
+                    printStderr("WARNING: \(installeritem) is a writable disk image. Checksum verification is not supported.")
+                }
             }
             // is this a package?
         } else if hasValidPackageExt(installeritem) {
@@ -537,16 +669,20 @@ func makepkginfo(_ filepath: String?,
         if let uninstalleritem = options.pkg.uninstalleritem {
             pkginfo["uninstallable"] = true
             pkginfo["uninstall_method"] = "uninstall_package"
-            let minMunkiVers = pkginfo["minimum_munki_version"] as? String ?? "0"
-            if MunkiVersion(minMunkiVers) > MunkiVersion("6.2") {
-                pkginfo["minimum_munki_version"] = "6.2"
-            }
+            // uninstall_package is new in Munki 6.2, so older clients can't use this pkginfo
+            pkginfo["minimum_munki_version"] = minimumMunkiVersion(
+                atLeast: "6.2", current: pkginfo["minimum_munki_version"] as? String
+            )
             if !FileManager.default.fileExists(atPath: uninstalleritem) {
                 throw MunkiError("No uninstaller item at \(uninstalleritem)")
             }
             pkginfo["uninstaller_item_location"] = repoPkgPath(uninstalleritem)
 
-            pkginfo["uninstaller_item_hash"] = sha256hash(file: uninstalleritem)
+            if let hash = sha256hash(file: uninstalleritem) {
+                pkginfo["uninstaller_item_hash"] = hash
+            } else {
+                printStderr("WARNING: Could not read \(uninstalleritem) to get its hash.")
+            }
             if let attributes = try? FileManager.default.attributesOfItem(atPath: uninstalleritem) {
                 let filesize = (attributes as NSDictionary).fileSize()
                 pkginfo["uninstaller_item_size"] = Int(filesize / 1024)
@@ -597,17 +733,9 @@ func makepkginfo(_ filepath: String?,
     }
 
     // process items for installs array
-    var installs = [PlistDict]()
-    for var file in options.installs.file {
-        if file != "/", file.hasSuffix("/") {
-            file.removeLast()
-        }
-        if FileManager.default.fileExists(atPath: file) {
-            let installsItem = createInstallsItem(file)
-            installs.append(installsItem)
-        } else {
-            printStderr("Item \(file) doesn't exist. Skipping.")
-        }
+    let (installs, missingFiles) = createInstallsItems(forFiles: options.installs.file)
+    for file in missingFiles {
+        printStderr(missingInstallsItemWarning(file))
     }
     if !installs.isEmpty {
         pkginfo["installs"] = installs
@@ -619,32 +747,31 @@ func makepkginfo(_ filepath: String?,
     }
 
     // add pkginfo scripts if specified
-    // TODO: verify scripts start with a shebang line?
     if let installcheckScript = options.script.installcheckScript {
-        pkginfo["installcheck_script"] = try fileContents(installcheckScript)
+        pkginfo["installcheck_script"] = try scriptContents(installcheckScript)
     }
     if let uninstallcheckScript = options.script.uninstallcheckScript {
-        pkginfo["uninstallcheck_script"] = try fileContents(uninstallcheckScript)
+        pkginfo["uninstallcheck_script"] = try scriptContents(uninstallcheckScript)
     }
     if let postinstallScript = options.script.postinstallScript {
-        pkginfo["postinstall_script"] = try fileContents(postinstallScript)
+        pkginfo["postinstall_script"] = try scriptContents(postinstallScript)
     }
     if let preinstallScript = options.script.preinstallScript {
-        pkginfo["preinstall_script"] = try fileContents(preinstallScript)
+        pkginfo["preinstall_script"] = try scriptContents(preinstallScript)
     }
     if let postuninstallScript = options.script.postuninstallScript {
-        pkginfo["postuninstall_script"] = try fileContents(postuninstallScript)
+        pkginfo["postuninstall_script"] = try scriptContents(postuninstallScript)
     }
     if let preuninstallScript = options.script.preuninstallScript {
-        pkginfo["preuninstall_script"] = try fileContents(preuninstallScript)
+        pkginfo["preuninstall_script"] = try scriptContents(preuninstallScript)
     }
     if let uninstallScript = options.script.uninstallScript {
-        pkginfo["uninstall_script"] = try fileContents(uninstallScript)
+        pkginfo["uninstall_script"] = try scriptContents(uninstallScript)
         pkginfo["uninstall_method"] = "uninstall_script"
         pkginfo["uninstallable"] = true
     }
     if let versionScript = options.script.versionScript {
-        pkginfo["version_script"] = try fileContents(versionScript)
+        pkginfo["version_script"] = try scriptContents(versionScript)
     }
     // more options and pkginfo bits
     if !installeritem.isEmpty || options.type.nopkg {
@@ -673,7 +800,9 @@ func makepkginfo(_ filepath: String?,
         pkginfo["maximum_os_version"] = maximumOSVersion
     }
     if !options.other.supportedArchitectures.isEmpty {
-        let rawValues = options.other.supportedArchitectures.map(\.rawValue)
+        // (each architecture once, in the order given, even if it was specified more than once)
+        var seen = Set<SupportedArchitecture>()
+        let rawValues = options.other.supportedArchitectures.filter { seen.insert($0).inserted }.map(\.rawValue)
         pkginfo["supported_architectures"] = rawValues
     }
     if let forceInstallAfterDate = options.force.forceInstallAfterDate,

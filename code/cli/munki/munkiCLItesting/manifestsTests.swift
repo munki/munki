@@ -409,4 +409,31 @@ struct manifestsTests {
         let featuredItems = installInfo["featured_items"] as? [String] ?? []
         #expect(Set(featuredItems) == ["LeftItem", "RightItem", "SharedItem"])
     }
+
+    /// Test that a manifest the server couldn't provide means we try the
+    /// next default manifest name
+    @Test func notRetrievedManifestTriesNextName() {
+        // HTTP errors from the server are reported as .notRetrieved
+        #expect(shouldTryNextManifestName(after: ManifestError.notRetrieved("HTTP error 404")))
+        #expect(shouldTryNextManifestName(after: ManifestError.http(errorCode: 404, description: "not found")))
+    }
+
+    /// Test that a connection error doesn't make us fall back to another
+    /// manifest, since the one we asked for might exist
+    @Test func connectionErrorDoesNotTryNextName() {
+        let error = ManifestError.connection(
+            errorCode: -1005, description: "The network connection was lost."
+        )
+        #expect(!shouldTryNextManifestName(after: error))
+    }
+
+    /// Test that an invalid manifest doesn't make us fall back to another one
+    @Test func invalidManifestDoesNotTryNextName() {
+        #expect(!shouldTryNextManifestName(after: ManifestError.invalid("not a plist")))
+    }
+
+    /// Test that errors other than ManifestErrors don't make us fall back
+    @Test func otherErrorDoesNotTryNextName() {
+        #expect(!shouldTryNextManifestName(after: CocoaError(.fileNoSuchFile)))
+    }
 }

@@ -70,7 +70,12 @@ func runProcess(_ command: String, args: [String] = []) -> (exitcode: Int, stdou
     proc.standardOutput = stdout_pipe
     proc.standardError = stderr_pipe
 
-    proc.launch()
+    do {
+        // unlike launch(), this throws an error we can catch if the command can't be run
+        try proc.run()
+    } catch {
+        return (-1, "", "Could not run \(command): \(error.localizedDescription)")
+    }
     proc.waitUntilExit()
 
     let stdout = stdout_pipe.fileHandleForReading.readDataToEndOfFile()
@@ -78,8 +83,8 @@ func runProcess(_ command: String, args: [String] = []) -> (exitcode: Int, stdou
     let exitcode = proc.terminationStatus
 
     return (Int(exitcode),
-            String(data: stdout, encoding: String.Encoding.utf8)!,
-            String(data: stderr, encoding: String.Encoding.utf8)!)
+            String(decoding: stdout, as: UTF8.self),
+            String(decoding: stderr, as: UTF8.self))
 }
 
 func runEmbeddedScript(_ scriptText: String, scriptName: String = "script") -> (exitcode: Int, stdout: String, stderr: String) {

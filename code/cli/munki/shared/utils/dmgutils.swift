@@ -96,8 +96,21 @@ func dmgHasSLA(_ dmgPath: String) -> Bool {
 
 /// Runs hdiutil info on a dmg and returns a plist data structure
 /// NOTE: hdiutil info is _not_ deprecated in macOS 27
+/// Asking can fail now and then when other disk image operations are going on at the same time,
+/// and callers take a failure to mean "no disk images", so we try a few times before giving up.
 func hdiutilInfo() throws -> PlistDict {
-    return try hdiutilData(arguments: ["info"])
+    var lastError: Error = MunkiError("hdiutil info failed")
+    for attempt in 1 ... 3 {
+        do {
+            return try hdiutilData(arguments: ["info"])
+        } catch {
+            lastError = error
+            if attempt < 3 {
+                usleep(200_000)
+            }
+        }
+    }
+    throw lastError
 }
 
 /// Returns a boolean to indicate if path is a mountpoint for a disk image
@@ -200,6 +213,59 @@ func devEntriesForDiskImage(_ dmgPath: String) -> [String] {
     return devEntries
 }
 
+/// Returns whether `path` is the mount point of an attached disk image, or nil if we couldn't get the list
+func mountPointIsListed(_ path: String) -> Bool? {
+    guard let info = try? hdiutilInfo() else { return nil }
+    for image in info["images"] as? [PlistDict] ?? [] {
+        for entity in image["system-entities"] as? [PlistDict] ?? [] {
+            if entity["mount-point"] as? String == path {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// Returns the path of the disk image that has `mountpoint` mounted, and the device entries it
+/// is attached as (just this attachment: the same image can be attached more than once)
+func attachmentForMountPoint(_ mountpoint: String) -> (imagePath: String, devEntries: [String])? {
+    guard let info = try? hdiutilInfo() else { return nil }
+    for image in info["images"] as? [PlistDict] ?? [] {
+        let entities = image["system-entities"] as? [PlistDict] ?? []
+        if let imagePath = image["image-path"] as? String,
+           entities.contains(where: { $0["mount-point"] as? String == mountpoint })
+        {
+            return (imagePath, entities.compactMap { $0["dev-entry"] as? String })
+        }
+    }
+    return nil
+}
+
+/// Returns the devices of the attachments of the disk image at `imagePath` that have nothing
+/// mounted, if all their devices are among `devEntries`. (Device numbers get used again as soon as
+/// they're free, so what's attached as a device we had a moment ago can be something else now:
+/// it has to be the same image too.)
+func unmountedAttachments(ofImage imagePath: String, among devEntries: [String]) -> [String] {
+    guard let info = try? hdiutilInfo() else { return [] }
+    let resolvedPath = (imagePath as NSString).resolvingSymlinksInPath
+    var remaining = [String]()
+    for image in info["images"] as? [PlistDict] ?? [] {
+        guard let path = image["image-path"] as? String,
+              path == imagePath || (path as NSString).resolvingSymlinksInPath == resolvedPath
+        else { continue }
+        let entities = image["system-entities"] as? [PlistDict] ?? []
+        let devices = entities.compactMap { $0["dev-entry"] as? String }
+        if entities.contains(where: { $0["mount-point"] is String }) {
+            // something's still mounted; it's not a leftover
+            continue
+        }
+        if !devices.isEmpty, devices.allSatisfy({ devEntries.contains($0) }) {
+            remaining += devices
+        }
+    }
+    return remaining
+}
+
 /// Detaches the given devices (as returned by devEntriesForDiskImage).
 /// Used to clean up after an attach that succeeded, but that we could not use.
 /// Failures are ignored; detaching a whole disk also detaches its partitions,
@@ -208,6 +274,26 @@ func detachDevices(_ devEntries: [String]) {
     // shortest first: "/dev/disk5" before "/dev/disk5s1"
     for devEntry in devEntries.sorted(by: { $0.count < $1.count }) {
         try? unmountdmg(devEntry)
+    }
+}
+
+/// Runs `operation`, and runs it again (a few times, a little later each time) if it fails because
+/// the system was too busy to do it just then ("Resource temporarily unavailable"), which can happen
+/// when many disk image operations are going on at once. Other errors are thrown at once.
+func retryingWhileBusy<T>(attempts: Int = 4, _ operation: () throws -> T) throws -> T {
+    var attempt = 1
+    while true {
+        do {
+            return try operation()
+        } catch {
+            let message = "\(error)".lowercased()
+            let isBusy = message.contains("temporarily unavailable") || message.contains("resource busy")
+            if !isBusy || attempt >= attempts {
+                throw error
+            }
+            usleep(UInt32(400_000 * attempt))
+            attempt += 1
+        }
     }
 }
 
@@ -272,7 +358,7 @@ func mountdmg(_ dmgPath: String,
             arguments.append("--readOnly")
         }
         do {
-            plistData = try diskutilData(arguments: arguments, stdIn: stdIn)
+            plistData = try retryingWhileBusy { try diskutilData(arguments: arguments, stdIn: stdIn) }
         } catch {
             // the attach might have succeeded even if we could not parse the output
             detachLeakedDevices()
@@ -292,7 +378,7 @@ func mountdmg(_ dmgPath: String,
             arguments.append("-noverify")
         }
         do {
-            plistData = try hdiutilData(arguments: arguments, stdIn: stdIn)
+            plistData = try retryingWhileBusy { try hdiutilData(arguments: arguments, stdIn: stdIn) }
         } catch {
             // the attach might have succeeded even if we could not parse the output
             detachLeakedDevices()
@@ -315,7 +401,8 @@ func mountdmg(_ dmgPath: String,
     }
 }
 
-/// Unmounts the dmg at mountpoint, using `diskutil` or `hdiutil` as appropriate
+/// Unmounts the dmg at mountpoint, using `diskutil` or `hdiutil` as appropriate.
+/// Throws if it can't, unless it turns out that nothing is mounted there any more.
 func unmountdmg(_ mountpoint: String) throws {
     let tool: String
     let arguments: [String]
@@ -329,12 +416,30 @@ func unmountdmg(_ mountpoint: String) throws {
         arguments = ["detach", mountpoint]
         forceArguments = ["detach", mountpoint, "-force"]
     }
+    // remember what this disk image is, and what it's attached as, so we can make sure it's gone afterward
+    // (just this attachment: the same image may be attached again by something else)
+    let attachment = attachmentForMountPoint(mountpoint)
     let results = runCLI(tool, arguments: arguments)
     if results.exitcode != 0 {
         // regular unmount failed; try to force unmount
         let results = runCLI(tool, arguments: forceArguments)
         if results.exitcode != 0 {
+            // If it's no longer mounted, it doesn't matter why the eject failed (something else
+            // may have ejected it first). We only believe that if we can see what's mounted.
+            usleep(300_000)
+            if let stillMounted = mountPointIsListed(mountpoint), !stillMounted {
+                return
+            }
             throw MunkiError("Failed to unmount \(mountpoint): \(results.error)")
+        }
+    }
+    // Ejecting the volume is supposed to detach the disk image, but now and then (when other disk image
+    // operations are going on at the same time) the image stays attached, with nothing mounted.
+    // Detach anything of it that's left.
+    if let attachment {
+        let remaining = unmountedAttachments(ofImage: attachment.imagePath, among: attachment.devEntries)
+        if !remaining.isEmpty {
+            detachDevices(remaining)
         }
     }
 }

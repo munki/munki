@@ -74,8 +74,9 @@ class ScriptRunner: AsyncProcessRunner {
     }
 }
 
-/// Runs a script, Returns return code.
-func runScript(_ path: String, itemName: String, scriptName: String, suppressError: Bool = false) async -> Int {
+/// Logs that a script is about to run and, if needed, sets an indeterminate progress bar.
+/// Call `endScript()` when done.
+private func beginScript(itemName: String, scriptName: String, suppressError: Bool) {
     if suppressError {
         display.detail("Running \(scriptName) for \(itemName)")
     } else {
@@ -85,6 +86,34 @@ func runScript(_ path: String, itemName: String, scriptName: String, suppressErr
         // set indeterminate progress bar
         munkiStatusPercent(-1)
     }
+}
+
+/// Clears the indeterminate progress bar set by `beginScript`
+private func endScript() {
+    if DisplayOptions.munkistatusoutput {
+        // clear indeterminate progress bar
+        munkiStatusPercent(0)
+    }
+}
+
+/// Displays a labeled block of script output as errors
+private func displayScriptOutput(_ label: String, _ text: String) {
+    if text.isEmpty {
+        display.error("<no \(label) output>")
+        return
+    }
+    display.error("\(label):")
+    display.error(String(repeating: "-", count: 78))
+    for line in text.components(separatedBy: .newlines) {
+        display.error("    " + line)
+    }
+    display.error(String(repeating: "-", count: 78))
+}
+
+/// Runs a script, Returns return code.
+func runScript(_ path: String, itemName: String, scriptName: String, suppressError: Bool = false) async -> Int {
+    beginScript(itemName: itemName, scriptName: scriptName, suppressError: suppressError)
+    defer { endScript() }
 
     let proc = ScriptRunner(path)
     await proc.run()
@@ -92,33 +121,10 @@ func runScript(_ path: String, itemName: String, scriptName: String, suppressErr
 
     if result.exitcode != 0, !suppressError {
         display.error("Running \(scriptName) for \(itemName) failed with exitcode \(result.exitcode)")
-        if proc.results.error.isEmpty {
-            display.error("<no stderr output>")
-        } else {
-            display.error("stderr:")
-            display.error(String(repeating: "-", count: 78))
-            for line in proc.results.error.components(separatedBy: .newlines) {
-                display.error("    " + line)
-            }
-            display.error(String(repeating: "-", count: 78))
-        }
-        if proc.results.output.isEmpty {
-            display.error("<no stdout output>")
-        } else {
-            display.error("stdout:")
-            display.error(String(repeating: "-", count: 78))
-            for line in proc.results.output.components(separatedBy: .newlines) {
-                display.error("    " + line)
-            }
-            display.error(String(repeating: "-", count: 78))
-        }
+        displayScriptOutput("stderr", result.error)
+        displayScriptOutput("stdout", result.output)
     } else if !suppressError {
         munkiLog("Running \(scriptName) for \(itemName) was successful.")
-    }
-
-    if DisplayOptions.munkistatusoutput {
-        // clear indeterminate progress bar
-        munkiStatusPercent(0)
     }
 
     return result.exitcode
@@ -126,74 +132,76 @@ func runScript(_ path: String, itemName: String, scriptName: String, suppressErr
 
 /// Runs a script, Returns CLIResults.
 func runScriptAndReturnResults(_ path: String, itemName: String, scriptName: String, suppressError: Bool = false, timeout: Int = 60) async -> CLIResults {
-    if suppressError {
-        display.detail("Running \(scriptName) for \(itemName)")
-    } else {
-        display.minorStatus("Running \(scriptName) for \(itemName)")
-    }
-    if DisplayOptions.munkistatusoutput {
-        // set indeterminate progress bar
-        munkiStatusPercent(-1)
-    }
+    beginScript(itemName: itemName, scriptName: scriptName, suppressError: suppressError)
+    defer { endScript() }
 
-    let results: CLIResults
     do {
-        results = try await runCliAsync(path, timeout: timeout)
+        return try await runCliAsync(path, timeout: timeout)
     } catch {
         // runCliAsync(timeout:) only ever throws ProcessError.timeout
-        results = CLIResults(exitcode: -1, error: "\(scriptName) timed out after \(timeout) seconds", timedOut: true)
+        return CLIResults(exitcode: -1, error: "\(scriptName) timed out after \(timeout) seconds", timedOut: true)
     }
+}
 
-    if DisplayOptions.munkistatusoutput {
-        // clear indeterminate progress bar
-        munkiStatusPercent(0)
+private struct EmbeddedScriptError: Error {
+    let message: String
+    /// true if the script was present but failed validation
+    var isInvalidScript = false
+}
+
+/// Extracts the script named `name` from the pkginfo, validates it, and writes it to a
+/// temp file. Returns the item name and script path. Throws an EmbeddedScriptError if the
+/// script could not be prepared (in which case it never ran).
+private func prepareEmbeddedScript(
+    name: String, pkginfo: PlistDict
+) throws -> (itemName: String, path: String) {
+    let itemName = pkginfo["name"] as? String ?? "<unknown>"
+    guard let scriptText = pkginfo[name] as? String else {
+        throw EmbeddedScriptError(message: "Missing script \(name) for \(itemName)")
     }
-
-    return results
+    if let problem = scriptProblem(scriptText) {
+        throw EmbeddedScriptError(
+            message: "Invalid \(name) for \(itemName): \(problem)", isInvalidScript: true
+        )
+    }
+    guard let tempdir = TempDir.shared.makeTempDir() else {
+        throw EmbeddedScriptError(message: "Could not create a temporary directory for \(name)")
+    }
+    let scriptPath = (tempdir as NSString).appendingPathComponent(name)
+    guard createExecutableFile(atPath: scriptPath, withStringContents: scriptText) else {
+        throw EmbeddedScriptError(message: "Failed to create executable file for \(name)")
+    }
+    return (itemName, scriptPath)
 }
 
 /// Runs a script embedded in the pkginfo.
 /// Returns the result code.
 func runEmbeddedScript(name: String, pkginfo: PlistDict, suppressError: Bool = false) async -> Int {
-    // get the script text
-    let itemName = pkginfo["name"] as? String ?? "<unknown>"
-    guard let scriptText = pkginfo[name] as? String else {
-        display.error("Missing script \(name) for \(itemName)")
-        return -1
-    }
-
-    // write the script to a temp file
-    guard let tempdir = TempDir.shared.makeTempDir() else {
-        display.error("Could not create a temporary directory for \(name)")
-        return -1
-    }
-    let scriptPath = (tempdir as NSString).appendingPathComponent(name)
-    if createExecutableFile(atPath: scriptPath, withStringContents: scriptText) {
-        return await runScript(scriptPath, itemName: itemName, scriptName: name, suppressError: suppressError)
-    } else {
-        display.error("Failed to create executable file for \(name)")
-        return -1
-    }
+    do {
+        let script = try prepareEmbeddedScript(name: name, pkginfo: pkginfo)
+        return await runScript(script.path, itemName: script.itemName, scriptName: name, suppressError: suppressError)
+    } catch let error as EmbeddedScriptError {
+        // suppressError is for errors from the script itself; this one means it never ran
+        display.error(error.message)
+    } catch {}
+    return -1
 }
 
 /// Runs a script embedded in the pkginfo.
 /// Returns CLIResults
 func runEmbeddedScriptAndReturnResults(name: String, pkginfo: PlistDict, suppressError: Bool = false, timeout: Int = 60) async -> CLIResults {
-    // get the script text
-    let itemName = pkginfo["name"] as? String ?? "<unknown>"
-    guard let scriptText = pkginfo[name] as? String else {
-        return CLIResults(exitcode: -1, error: "Missing script \(name) for \(itemName)")
-    }
-
-    // write the script to a temp file
-    guard let tempdir = TempDir.shared.makeTempDir() else {
-        return CLIResults(exitcode: -1, error: "Could not create a temporary directory for \(name)")
-    }
-    let scriptPath = (tempdir as NSString).appendingPathComponent(name)
-    if createExecutableFile(atPath: scriptPath, withStringContents: scriptText) {
-        return await runScriptAndReturnResults(scriptPath, itemName: itemName, scriptName: name, suppressError: suppressError, timeout: timeout)
-    } else {
-        return CLIResults(exitcode: -1, error: "Failed to create executable file for \(name)")
+    do {
+        let script = try prepareEmbeddedScript(name: name, pkginfo: pkginfo)
+        return await runScriptAndReturnResults(script.path, itemName: script.itemName, scriptName: name, suppressError: suppressError, timeout: timeout)
+    } catch let error as EmbeddedScriptError {
+        // callers get the message in the results; only a script that failed validation
+        // is also displayed, since that means the pkginfo itself is bad
+        if error.isInvalidScript {
+            display.error(error.message)
+        }
+        return CLIResults(exitcode: -1, error: error.message)
+    } catch {
+        return CLIResults(exitcode: -1, error: "Unexpected error preparing \(name)")
     }
 }
 
@@ -253,25 +261,15 @@ func runExternalScript(_ scriptPath: String, arguments: [String] = [], allowInse
     if !pathExists(scriptPath) {
         throw ExternalScriptError.notFound
     }
-    if !allowInsecure {
-        do {
-            try verifyFileOnlyWritableByMunkiAndRoot(scriptPath)
-        } catch let ExternalScriptError.insecurePermissions(detail) {
-            throw ProcessError.error(
-                description: "Skipping execution: \(detail)"
-            )
-        } catch let ExternalScriptError.statusError(detail) {
-            throw ProcessError.error(
-                description: "Skipping execution: \(detail)"
-            )
-        }
-    }
     do {
+        if !allowInsecure {
+            try verifyFileOnlyWritableByMunkiAndRoot(scriptPath)
+        }
         try verifyExecutable(scriptPath)
+    } catch let ExternalScriptError.insecurePermissions(detail) {
+        throw ProcessError.error(description: "Skipping execution: \(detail)")
     } catch let ExternalScriptError.statusError(detail) {
-        throw ProcessError.error(
-            description: "Skipping execution: \(detail)"
-        )
+        throw ProcessError.error(description: "Skipping execution: \(detail)")
     }
 
     return try await runCliAsync(scriptPath, arguments: arguments, timeout: timeout)

@@ -113,14 +113,8 @@ struct MakeCatalogs: AsyncParsableCommand {
             printStderr("Repo error: \(error.description)")
             throw ExitCode.failure
         } catch let error as MakeCatalogsError {
-            switch error {
-            case let .CatalogWriteError(description):
-                printStderr("Catalog write error: \(description)")
-                throw ExitCode.failure
-            case let .PkginfoAccessError(description):
-                printStderr("Pkginfo read error: \(description)")
-                throw ExitCode.failure
-            }
+            printStderr("Repo error: \(error.localizedDescription)")
+            throw ExitCode.failure
         } catch {
             if error is ExitCode {
                 throw error

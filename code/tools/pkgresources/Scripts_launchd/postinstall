@@ -1,9 +1,8 @@
 #!/bin/sh
 
-#
-# this postinstall should run installhelper in the background, with it then waiting until
-# managedsoftwareupdate isn't running and then (re)load Munki's launchd items as needed
-#
+# this postinstall runs installhelper, which sets up a background task that
+# waits until managedsoftwareupdate isn't running and then (re)load Munki's
+# launchd items as needed
 
 # Only execute postinstall actions if we're installing on a live system.
 if [ "$3" = "/" ]
