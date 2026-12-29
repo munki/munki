@@ -41,6 +41,9 @@ func enoughDiskSpaceFor(
         let downloadedPath = getDownloadCachePath(installerItemLocation)
         if pathExists(downloadedPath) {
             alreadyDownloadedSize = getSize(downloadedPath) / 1024 // KBytes
+        } else {
+            // the space used by a partial download is either resumed or freed
+            alreadyDownloadedSize = getSize(downloadedPath + ".download") / 1024 // KBytes
         }
     }
     display.debug2("\tAlready downloaded size: \(alreadyDownloadedSize)KB")
@@ -364,6 +367,38 @@ func downloadCatalog(_ catalogName: String) -> String? {
         display.error("Could not retrieve catalog \(catalogName) from server: \(error.localizedDescription)")
     }
     return nil
+}
+
+/// Returns the names of files in the download cache that are still needed.
+/// A partial download is named for the complete file.
+func downloadCacheItemsToKeep(_ installInfo: PlistDict) -> [String] {
+    let managedInstalls = installInfo["managed_installs"] as? [PlistDict] ?? []
+    let removals = installInfo["removals"] as? [PlistDict] ?? []
+    let problemItems = installInfo["problem_items"] as? [PlistDict] ?? []
+    let optionalInstalls = installInfo["optional_installs"] as? [PlistDict] ?? []
+    var keepList = managedInstalls.map {
+        $0["installer_item"] as? String ?? ""
+    }
+    keepList += removals.map {
+        $0["uninstaller_item"] as? String ?? ""
+    }.filter {
+        !$0.isEmpty
+    }
+    // Don't delete problem item partial downloads
+    keepList += problemItems.map {
+        $0["partial_installer_item"] as? String ?? ""
+    }.filter {
+        !$0.isEmpty
+    }
+    // Don't delete optional installs that are designated as precache
+    keepList += optionalInstalls.filter {
+        $0["precache"] as? Bool ?? false
+    }.map {
+        baseName($0["installer_item_location"] as? String ?? "")
+    }.filter {
+        !$0.isEmpty
+    }
+    return keepList
 }
 
 /// Returns a list of items from InstallInfo.plist's optional_installs
