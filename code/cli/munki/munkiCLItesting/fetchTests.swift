@@ -70,7 +70,11 @@ private class DroppingServer {
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.stateUpdateHandler = {
+            if case .ready = $0 {
+                ready.signal()
+            }
+        }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { return }
             connection.start(queue: queue)
@@ -82,9 +86,13 @@ private class DroppingServer {
 
     deinit { stop() }
 
-    func stop() { listener.cancel() }
+    func stop() {
+        listener.cancel()
+    }
 
-    var url: String { "http://127.0.0.1:\(listener.port?.rawValue ?? 0)/Test.pkg" }
+    var url: String {
+        "http://127.0.0.1:\(listener.port?.rawValue ?? 0)/Test.pkg"
+    }
 
     private func respond(on connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in

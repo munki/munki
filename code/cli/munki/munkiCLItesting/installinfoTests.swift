@@ -21,8 +21,13 @@ import Testing
 
 struct checkForceInstallsTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private var overdue: Date { deadline(hoursAway: -1) }
-    private var future: Date { deadline(hoursAway: 24) }
+    private var overdue: Date {
+        deadline(hoursAway: -1)
+    }
+
+    private var future: Date {
+        deadline(hoursAway: 24)
+    }
 
     /// force_install_after_date is stored as local time, so add the time zone offset
     private func deadline(hoursAway: Double) -> Date {
