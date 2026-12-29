@@ -161,6 +161,11 @@ func runEmbeddedScript(name: String, pkginfo: PlistDict, suppressError: Bool = f
         display.error("Missing script \(name) for \(itemName)")
         return -1
     }
+    if let problem = scriptProblem(scriptText) {
+        // suppressError is for errors from the script itself; this one means it never ran
+        display.error("Invalid \(name) for \(itemName): \(problem)")
+        return -1
+    }
 
     // write the script to a temp file
     guard let tempdir = TempDir.shared.makeTempDir() else {
@@ -183,6 +188,12 @@ func runEmbeddedScriptAndReturnResults(name: String, pkginfo: PlistDict, suppres
     let itemName = pkginfo["name"] as? String ?? "<unknown>"
     guard let scriptText = pkginfo[name] as? String else {
         return CLIResults(exitcode: -1, error: "Missing script \(name) for \(itemName)")
+    }
+    if let problem = scriptProblem(scriptText) {
+        // suppressError is for errors from the script itself; this one means it never ran
+        let errorMsg = "Invalid \(name) for \(itemName): \(problem)"
+        display.error(errorMsg)
+        return CLIResults(exitcode: -1, error: errorMsg)
     }
 
     // write the script to a temp file

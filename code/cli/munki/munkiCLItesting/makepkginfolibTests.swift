@@ -825,7 +825,7 @@ struct scriptOptionTests {
 
     @Test func aScriptThatCantRunIsAnErrorForEveryOption() {
         for option in keysAndOptions.values {
-            for script in ["", "echo hi\n", "#/bin/sh\n", "\n#!/bin/sh\n", "#!/bin/sh\r\necho hi\r\n"] {
+            for script in ["", "echo hi\n", "#/bin/sh\n", "\n#!/bin/sh\n", "#!/bin/sh\r\necho hi\r\n", "#!/usr/bin/env python3\r\n"] {
                 #expect(throws: MunkiError.self, "\(option) \(script.debugDescription)") {
                     _ = try pkginfo(option, script: script)
                 }

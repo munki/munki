@@ -669,12 +669,12 @@ struct makecatalogsScriptTests {
     ]
 
     /// Runs makecatalogs on a repo with one item, and checks that the item is in the catalog
-    private func warnings(for extraKeys: PlistDict) async throws -> [String] {
+    private func warnings(for extraKeys: PlistDict, options: MakeCatalogOptions = MakeCatalogOptions()) async throws -> [String] {
         let repo = try ScratchRepo()
         var pkginfo: PlistDict = ["name": "Foo", "version": "1.0", "catalogs": ["production"], "installer_type": "nopkg"]
         pkginfo.merge(extraKeys) { _, new in new }
         try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Foo.plist"))
-        var maker = try await CatalogsMaker(repo: repo)
+        var maker = try await CatalogsMaker(repo: repo, options: options)
         await maker.makecatalogs()
         #expect(maker.errors.isEmpty)
         #expect(maker.catalogs["production"]?.count == 1)
@@ -700,6 +700,16 @@ struct makecatalogsScriptTests {
         let warnings = try await warnings(for: ["preinstall_script": "#!/bin/sh\r\necho hi\r\n"])
         #expect(warnings.count == 1)
         #expect(warnings.first?.contains("invalid preinstall_script: its #! line has a Windows line ending") == true)
+    }
+
+    @Test func aWindowsLineEndingAfterAnInterpreterArgumentIsAWarning() async throws {
+        let warnings = try await warnings(for: ["preinstall_script": "#!/usr/bin/env python3\r\nprint('hi')\r\n"])
+        #expect(warnings == ["WARNING: pkgsinfo/Foo.plist has an invalid preinstall_script: its #! line has a Windows line ending, so it might not run."])
+    }
+
+    @Test func scriptsAreCheckedWhenPkgsAreNot() async throws {
+        let warnings = try await warnings(for: ["preinstall_script": "echo hi\n"], options: MakeCatalogOptions(skipPkgCheck: true))
+        #expect(warnings.count == 1)
     }
 
     @Test func goodScriptsAreNotWarnedAbout() async throws {

@@ -584,7 +584,7 @@ func fileContents(_ path: String) throws -> String {
 /// return contents of the script at path, or throw an error if it couldn't be run
 func scriptContents(_ path: String) throws -> String {
     let script = try fileContents(path)
-    if let problem = scriptProblem(script) {
+    if let problem = scriptProblem(script, strict: true) {
         throw MunkiError("\(path) is not a valid script: \(problem)")
     }
     return script

@@ -192,11 +192,6 @@ struct CatalogsMaker {
                 "WARNING: \(identifier) has an invalid download_on_low_data value: \(downloadOnLowData). Valid values are auto, always, never."
             )
         }
-        for key in pkginfoScriptKeys {
-            if let script = pkginfo[key] as? String, let problem = scriptProblem(script) {
-                warnings.append("WARNING: \(identifier) has an invalid \(key): \(problem)")
-            }
-        }
         if let installer_type = pkginfo["installer_type"] as? String {
             if ["nopkg", "apple_update_metadata"].contains(installer_type) {
                 // no associated installer item (pkg) for these types
@@ -347,6 +342,11 @@ struct CatalogsMaker {
                 }
             }
             // sanity checking
+            for key in pkginfoScriptKeys {
+                if let script = pkginfo[key] as? String, let problem = scriptProblem(script, strict: true) {
+                    warnings.append("WARNING: \(pkginfoIdentifier) has an invalid \(key): \(problem)")
+                }
+            }
             if !options.skipPkgCheck {
                 let verified = await verify(pkginfoIdentifier, pkginfo)
                 if !verified, !options.force {
