@@ -360,6 +360,9 @@ struct cancelledInstallTests {
             #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: true, pkginfoNeedsRestart: false) == true)
             #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: false, pkginfoNeedsRestart: true) == true)
         }
+    }
+}
+
 struct flatPackageInfoTests {
     /// Builds a flat component package with a small payload (so it has a receipt), in a scratch directory
     private func makeFlatPackage(identifier: String, version: String, in scratch: String, name: String) throws -> String {
