@@ -631,6 +631,22 @@ func hasValidInstallerItemExt(_ path: String) -> Bool {
     return hasValidPackageExt(path) || hasValidDiskImageExt(path)
 }
 
+/// Returns true if an install or removal exit code means the user stopped the session
+/// before anything was actually installed or removed
+func wasCancelled(_ retcode: Int) -> Bool {
+    return retcode == -128
+}
+
+/// Returns true if a restart is needed after attempting to install a package, because
+/// either the package or the pkginfo asks for one. A cancelled install changed nothing,
+/// so it never needs a restart.
+func restartNeededAfterInstall(retcode: Int, pkgNeedsRestart: Bool, pkginfoNeedsRestart: Bool) -> Bool {
+    if wasCancelled(retcode) {
+        return false
+    }
+    return pkgNeedsRestart || pkginfoNeedsRestart
+}
+
 /// Queries package for 'ChoiceChangesXML'
 func getChoiceChangesXML(_ pkgpath: String) -> [PlistDict]? {
     var choices: [PlistDict]?

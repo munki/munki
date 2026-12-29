@@ -333,6 +333,33 @@ struct getVersionStringTests {
     }
 }
 
+struct cancelledInstallTests {
+    /// Only -128 means the user cancelled; success and real failures do not
+    @Test func onlyCancelExitCodeIsCancelled() {
+        #expect(wasCancelled(-128) == true)
+        for retcode in [0, 1, 128, -1, -99] {
+            #expect(wasCancelled(retcode) == false)
+        }
+    }
+
+    /// A cancelled install never needs a restart, whatever the package or pkginfo says
+    @Test func cancelNeverNeedsRestart() {
+        for pkg in [true, false] {
+            for pkginfo in [true, false] {
+                #expect(restartNeededAfterInstall(
+                    retcode: -128, pkgNeedsRestart: pkg, pkginfoNeedsRestart: pkginfo
+                ) == false)
+            }
+        }
+    }
+
+    /// Successes and real failures need a restart if either the package or the pkginfo asks for one
+    @Test func successAndFailureHonorRestartAction() {
+        for retcode in [0, 1, -1, -99] {
+            #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: false, pkginfoNeedsRestart: false) == false)
+            #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: true, pkginfoNeedsRestart: false) == true)
+            #expect(restartNeededAfterInstall(retcode: retcode, pkgNeedsRestart: false, pkginfoNeedsRestart: true) == true)
+        }
 struct flatPackageInfoTests {
     /// Builds a flat component package with a small payload (so it has a receipt), in a scratch directory
     private func makeFlatPackage(identifier: String, version: String, in scratch: String, name: String) throws -> String {

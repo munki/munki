@@ -240,10 +240,11 @@ func install(_ pkgpath: String, options: PlistDict = [:]) async -> (Int, Bool) {
 /// what was actually wanted. This version just installs the first installable item in
 /// the directory.
 /// Returns a tuple containing the exit code of the installer process and a boolean
-/// indicating if a restart is needed
+/// indicating if a restart is needed. The exit code is -128 if the user stopped the
+/// session before anything was installed.
 func installFromDirectory(_ directoryPath: String, options: PlistDict = [:]) async -> (Int, Bool) {
     if stopRequested() {
-        return (0, false)
+        return (-128, false)
     }
     if let items = try? FileManager.default.contentsOfDirectory(atPath: directoryPath) {
         for item in items {
