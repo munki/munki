@@ -296,7 +296,8 @@ func installWithInstallInfo(
     var skippedInstalls = [PlistDict]()
     for item in installList {
         if stopRequested() {
-            return (restartFlag, skippedInstalls)
+            // itemIndex has not been incremented for this item yet
+            return (restartFlag, itemsPendingAfterStop(installList, stoppedAt: itemIndex, skippedItems: skippedInstalls))
         }
         // Keep track of when this particular install started.
         let startTime = Date()
@@ -648,7 +649,8 @@ func processRemovals(
             continue
         }
         if stopRequested() {
-            return (restartFlag, skippedRemovals)
+            // index has already been incremented for this item
+            return (restartFlag, itemsPendingAfterStop(removalList, stoppedAt: index - 1, skippedItems: skippedRemovals))
         }
 
         if (item["installed"] as? Bool ?? false) == false {

@@ -128,6 +128,13 @@ func oldestPendingUpdateInDays() -> Double {
     return max(oldestPendingUpdate, macOSOutOfDateDays())
 }
 
+/// Returns the items that are still pending when a session is stopped early:
+/// those already skipped, plus those we never got to, in their original order.
+/// `index` is the (zero-based) index of the first item we did not process.
+func itemsPendingAfterStop(_ itemList: [PlistDict], stoppedAt index: Int, skippedItems: [PlistDict]) -> [PlistDict] {
+    return skippedItems + itemList[index...]
+}
+
 struct PendingUpdateInfo {
     var pendingUpdateCount: Int
     var oldestUpdateDays: Double
