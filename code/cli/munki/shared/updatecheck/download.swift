@@ -224,11 +224,19 @@ func getIconHashes() -> [String: String] {
     }
 }
 
-/// Attempts to download icons (actually image files) for items in itemList
-func downloadIcons(_ itemList: [PlistDict]) {
-    var iconsToKeep = [String]()
-    let iconsDir = managedInstallsDir(subpath: "icons")
-    let iconHashes = getIconHashes()
+/// An icon that needs downloading, and the display name of an item that uses it
+struct NeededIcon: Equatable {
+    let name: String
+    let itemName: String
+}
+
+/// Returns the names of all icons used by items in itemList, and the ones that need downloading.
+/// An icon used by several items needs downloading only once.
+func iconsForItems(
+    _ itemList: [PlistDict], iconHashes: [String: String], iconsDir: String
+) -> (all: [String], needed: [NeededIcon]) {
+    var all = [String]()
+    var needed = [NeededIcon]()
     let supportedIconExtensions = ["bmp", "gif", "icns", "jpg", "jpeg", "png", "psd", "tga", "tif", "tiff", "yuv"]
 
     for item in itemList {
@@ -239,7 +247,7 @@ func downloadIcons(_ itemList: [PlistDict]) {
         if !supportedIconExtensions.contains((iconName as NSString).pathExtension) {
             iconName += ".png"
         }
-        iconsToKeep.append(iconName)
+        all.append(iconName)
         let serverHash: String = if let iconHash = item["icon_hash"] as? String {
             iconHash
         } else {
@@ -256,14 +264,6 @@ func downloadIcons(_ itemList: [PlistDict]) {
                 localHash = storeCachedChecksum(toPath: iconPath) ?? "<nolocalhash>"
             }
         }
-        let iconSubDir = (iconPath as NSString).deletingLastPathComponent
-        if !pathIsDirectory(iconSubDir) {
-            let success = createMissingDirs(iconSubDir)
-            if !success {
-                display.error("Could not create \(iconSubDir)")
-                continue
-            }
-        }
         if serverHash != localHash {
             // hashes don't match, so download the icon
             if !iconHashes.isEmpty, !iconHashes.keys.contains(iconName) {
@@ -272,24 +272,79 @@ func downloadIcons(_ itemList: [PlistDict]) {
                 // download this icon
                 continue
             }
+            if needed.contains(where: { $0.name == iconName }) {
+                continue
+            }
             let itemName = item.getString(
                 for: "display_name",
                 fallback: item.getString(for: "name", fallback: "<unknown>")
             )
-            do {
-                _ = try fetchMunkiResource(
-                    kind: .icon,
-                    name: iconName,
-                    destinationPath: iconPath,
-                    message: "Getting icon \(iconName) for \(itemName)..."
-                )
-                _ = storeCachedChecksum(toPath: iconPath)
-            } catch {
-                display.debug1("Error when retrieving icon \(iconName) from the server: \(error.localizedDescription)")
-            }
+            needed.append(NeededIcon(name: iconName, itemName: itemName))
         }
     }
-    cleanUpIconsDir(keepList: iconsToKeep)
+    return (all, needed)
+}
+
+/// Returns true if the remaining icons should take long enough to download to show a percentage.
+/// After half a second there's enough to go on for an estimate. MunkiStatus can take 2 seconds
+/// to switch to a percentage, so with less than that left it isn't worth it.
+func shouldShowIconProgress(elapsed: TimeInterval, finished: Int, total: Int) -> Bool {
+    guard elapsed >= 0.5 else { return false }
+    let remaining = elapsed / Double(finished) * Double(total - finished)
+    return remaining >= 2
+}
+
+/// Calls download for each icon. If they're taking a while and showProgress is true,
+/// MunkiStatus and MSC show the percentage of icons finished, including any that failed.
+func downloadNeededIcons(_ icons: [NeededIcon], showProgress: Bool, download: (NeededIcon) throws -> Void) {
+    let startTime = Date()
+    var showingPercent = false
+    for (index, icon) in icons.enumerated() {
+        do {
+            try download(icon)
+        } catch {
+            display.debug1("Error when retrieving icon \(icon.name) from the server: \(error.localizedDescription)")
+        }
+        guard showProgress, DisplayOptions.munkistatusoutput else { continue }
+        let finished = index + 1
+        if !showingPercent {
+            let elapsed = Date().timeIntervalSince(startTime)
+            showingPercent = shouldShowIconProgress(elapsed: elapsed, finished: finished, total: icons.count)
+        }
+        if showingPercent {
+            // not displayPercentDone, since each download already displays its own at the command-line
+            munkiStatusPercent(finished * 100 / icons.count)
+        }
+    }
+    if showingPercent {
+        // back to an indeterminate progress bar
+        munkiStatusPercent(-1)
+    }
+}
+
+/// Attempts to download icons (actually image files) for items in itemList
+func downloadIcons(_ itemList: [PlistDict]) {
+    let iconsDir = managedInstallsDir(subpath: "icons")
+    let iconHashes = getIconHashes()
+    let icons = iconsForItems(itemList, iconHashes: iconHashes, iconsDir: iconsDir)
+
+    // without icon hashes, some of the icons might not exist, so a percentage would be misleading
+    downloadNeededIcons(icons.needed, showProgress: !iconHashes.isEmpty) { icon in
+        let iconPath = (iconsDir as NSString).appendingPathComponent(icon.name)
+        let iconSubDir = (iconPath as NSString).deletingLastPathComponent
+        if !pathIsDirectory(iconSubDir), !createMissingDirs(iconSubDir) {
+            display.error("Could not create \(iconSubDir)")
+            return
+        }
+        _ = try fetchMunkiResource(
+            kind: .icon,
+            name: icon.name,
+            destinationPath: iconPath,
+            message: "Getting icon \(icon.name) for \(icon.itemName)..."
+        )
+        _ = storeCachedChecksum(toPath: iconPath)
+    }
+    cleanUpIconsDir(keepList: icons.all)
 }
 
 // Download client customization resources (if any).
