@@ -1044,6 +1044,59 @@ class OptionalItem: GenericItem {
     
 }
 
+class CollectionItem: GenericItem {
+    // Models a collection of optional installs from the InstallInfo.plist
+    // collections array
+    let items: [OptionalItem]
+    
+    override init(_ aDict: [String: Any]) {
+        items = (aDict["items"] as? [String] ?? [String]()).compactMap({ optionalItem(forName: $0) })
+        super.init(aDict)
+        // quote() leaves "@" alone, but anything before one isn't part of a URL's host
+        let quoted_name = quote(my["name"] as? String ?? "").replacingOccurrences(of: "@", with: "%40")
+        my["collection_link"] = "munki://collection-\(quoted_name).html"
+        attr_to_func["progress_text"] = progress_text
+        attr_to_func["install_all_text"] = install_all_text
+        attr_to_func["install_all_class"] = install_all_class
+        attr_to_func["install_all_disabled"] = install_all_disabled
+    }
+    
+    func installedCount() -> Int {
+        return items.filter({ $0["installed"] as? Bool ?? false }).count
+    }
+    
+    func installableItems() -> [OptionalItem] {
+        // Returns the items the user could click Install for. This leaves out
+        // items that are installed, already requested, or unavailable.
+        return items.filter({ $0["status"] as? String == "not-installed" })
+    }
+    
+    func progress_text() -> String {
+        let format_str = MSCLocalizedString(
+            "%@ of %@ installed", comment: "Collection progress text")
+        return NSString(format: format_str as NSString,
+                        String(installedCount()) as NSString,
+                        String(items.count) as NSString) as String
+    }
+    
+    func install_all_text() -> String {
+        if installedCount() == items.count {
+            return MSCLocalizedString("Installed", comment: "Installed status text")
+        }
+        return MSCLocalizedString("Install All", comment: "Install All button title")
+    }
+    
+    func install_all_class() -> String {
+        // use the same styles as the buttons for single items
+        return installableItems().isEmpty ? "unavailable" : "not-installed"
+    }
+    
+    func install_all_disabled() -> String {
+        // attribute for the button element
+        return installableItems().isEmpty ? "disabled" : ""
+    }
+}
+
 class UpdateItem: GenericItem {
     // GenericItem subclass that models an update install item
     
@@ -1313,6 +1366,19 @@ func getOptionalInstallItems() -> [OptionalItem] {
         Cache.shared["optional_install_items"] = optional_install_items
     }
     return Cache.shared["optional_install_items"] as? [OptionalItem] ?? [OptionalItem]()
+}
+
+func getCollections() -> [CollectionItem] {
+    // Returns the collections that have at least one item to show
+    if !Cache.shared.keys.contains("collections") {
+        let collections = cachedInstallInfo()["collections"] as? [PlistDict] ?? [PlistDict]()
+        Cache.shared["collections"] = collections.map({ CollectionItem($0) }).filter({ !$0.items.isEmpty })
+    }
+    return Cache.shared["collections"] as? [CollectionItem] ?? [CollectionItem]()
+}
+
+func collection(forName name: String) -> CollectionItem? {
+    return getCollections().first(where: { $0["name"] as? String == name })
 }
 
 func getProblemItems() -> [UpdateItem] {

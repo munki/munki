@@ -1,0 +1,70 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+<html lang="en" data-theme="${data_theme}">
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+    <title>${display_name_escaped}</title>
+
+    <link charset="utf-8" rel="stylesheet" type="text/css" href="static/base.css" />
+    <link charset="utf-8" rel="stylesheet" type="text/css" href="static/detail.css" />
+    <link charset="utf-8" rel="stylesheet" type="text/css" href="static/progress-spinner.css" />
+    
+    <script type="text/javascript" charset="utf-8" src="static/integration.js"></script>
+</head>
+
+<body class="product software">
+    <div id="page">
+        <div id="wrapper">
+            <div id="content">
+                <div class="background"></div>
+                <div class="columns">
+                    <div class="main">
+                        <div class="product-detail">
+                            <div class="lockup product">
+                                <div class="artwork">
+                                    <img width="175" height="175" alt="${display_name_escaped}" class="artwork" src="${icon}" />
+                                </div>
+                            </div>
+                            <div class="product-info box-flex">
+                                <div class="product-review">
+                                    <div class="title">
+                                        <h1>${display_name_escaped}</h1>
+                                    </div>
+                                    <p class="more-text">
+                                    ${description}
+                                    </p>
+                                    <p class="collection-progress" id="collection_progress">${progress_text}</p>
+                                </div>
+                            </div>
+                            <div class="product-btn box-flex">
+                                <div class="msc-button large">
+                                    <button class="button-area uppercase" id="install_all_button" ${install_all_disabled}
+                                     onClick="window.webkit.messageHandlers.installAllButtonClicked.postMessage('');">
+                                        <div class="msc-button-inner large ${install_all_class}"
+                                             id="install_all_button_text">
+                                            ${install_all_text}
+                                        </div>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Items in the collection -->
+                    <div class="titled-box">
+                        <div class="lockup-container software" data-columns-current="1">
+                            <div class="content-and-controls">
+                                <div class="paginated-container" id="optional_installs_items">
+                                    ${list_items}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <footer>
+        ${footer}
+    </footer>
+</body>
+</html>

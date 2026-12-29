@@ -11,6 +11,7 @@ import Foundation
 /// Defines some constants for the standard Munki URLs for the default sidebar items and pages
 enum MunkiURL: String {
     case software = "munki://category-all"
+    case collections = "munki://collections"
     case categories = "munki://categories"
     case myItems = "munki://myitems"
     case updates = "munki://updates"

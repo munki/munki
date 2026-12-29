@@ -36,6 +36,9 @@ extension MainWindowController: WKScriptMessageHandler {
                 actionButtonClicked(item_name)
             }
         }
+        if message.name == "installAllButtonClicked" {
+            installAllButtonClicked()
+        }
         if message.name == "changeSelectedCategory" {
             if let category_name = message.body as? String {
                 changeSelectedCategory(category_name)
@@ -214,6 +217,17 @@ extension MainWindowController: WKScriptMessageHandler {
             // cancelled a pending install or removal; should run an updatecheck
             checkForUpdates(suppress_apple_update_check: true)
         }
+    }
+    
+    func installAllButtonClicked() {
+        // this method is called from JavaScript when the user clicks
+        // the Install All button on a collection's page
+        guard let collection = displayedCollection() else {
+            msc_debug_log("Unexpected error: Can't find the displayed collection")
+            return
+        }
+        msc_log("user", "install_all", msg: collection["name"] as? String ?? "")
+        confirmInstalls(collection.installableItems().compactMap({ $0["name"] as? String }))
     }
     
     func actionButtonClicked(_ item_name: String) {

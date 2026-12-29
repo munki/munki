@@ -69,6 +69,10 @@ func buildPage(_ filename: String) throws {
         try buildListPage(category: value)
     case "categories":
         try buildCategoriesPage()
+    case "collections":
+        try buildCollectionsPage()
+    case "collection":
+        try buildCollectionPage(collection_name: value)
     case "filter":
         try buildListPage(filter: value)
     case "developer":
@@ -492,6 +496,50 @@ func buildListPageItemsHTML(category: String = "",
         item_html = no_results_template.substitute(alert)
     }
     return item_html
+}
+
+func buildCollectionsPage() throws {
+    // Build page showing available collections
+    if getCollections().isEmpty {
+        try buildItemNotFoundPage("collections.html")
+        return
+    }
+    let page = GenericItem()
+    page["list_items"] = buildCollectionItemsHTML()
+    page["header_text"] = MSCLocalizedString("Collections", comment: "Collections label")
+    let footer = getRawTemplate("footer_template.html")
+    let additional_templates = BaseItem(
+        ["showcase": "<div class=\"showcase-empty-placeholder\"></div>",
+         "sidebar": "",
+         "footer": footer]
+    )
+    try generatePage(named: "collections.html",
+                     fromTemplate: "list_template.html",
+                     usingItem: page,
+                     additionalTemplates: additional_templates)
+}
+
+func buildCollectionItemsHTML() -> String {
+    // Returns HTML for the items on the Collections page
+    return buildItemListHTML(getCollections(), template: "collection_item_template.html")
+}
+
+func buildCollectionPage(collection_name: String) throws {
+    // Build page showing a single collection and its items
+    let page_name = "collection-\(collection_name).html"
+    guard let page = collection(forName: collection_name) else {
+        msc_debug_log("No collection found for \(collection_name)")
+        try buildItemNotFoundPage(page_name)
+        return
+    }
+    page.escapeAndQuoteCommonFields()
+    // keep the order the admin chose
+    page["list_items"] = buildItemListHTML(page.items, sort: false)
+    let footer = getRawTemplate("footer_template.html")
+    try generatePage(named: page_name,
+                     fromTemplate: "collection_template.html",
+                     usingItem: page,
+                     additionalTemplates: BaseItem(["footer": footer]))
 }
 
 func buildCategoriesPage() throws {

@@ -27,7 +27,9 @@ class MainWindowController: NSWindowController {
     var htmlDir = ""
     var wkContentController = WKUserContentController()
 
-    lazy var sidebar_items: [SidebarItem] = getSidebarItems()
+    // all the configured sidebar items, and the ones currently displayed
+    lazy var configured_sidebar_items: [SidebarItem] = getSidebarItems()
+    lazy var sidebar_items: [SidebarItem] = getVisibleSidebarItems()
     
     // status properties
     var _status_title = ""
@@ -166,6 +168,10 @@ class MainWindowController: NSWindowController {
              "icon": "AllItemsTemplate",
              "page": MunkiURL.software.rawValue
             ],
+            ["title": "Collections",
+             "icon": "CollectionsTemplate",
+             "page": MunkiURL.collections.rawValue
+            ],
             ["title": "Categories",
              "icon": "CategoriesTemplate",
              "page": MunkiURL.categories.rawValue
@@ -237,9 +243,47 @@ class MainWindowController: NSWindowController {
                 page: finalPage
             ))
         }
+        return sidebarItems
+    }
+    
+    func isCollectionsSidebarItem(_ item: SidebarItem) -> Bool {
+        // a web page or custom page could also be named "collections"
+        let isMunkiPage = isMunkiURL(item.page) || !item.page.contains("/")
+        return isMunkiPage && munkiURL(from: item.page) == MunkiURL.collections.rawValue
+    }
+    
+    /// Returns the configured sidebar items, without Collections if there are none to show
+    func getVisibleSidebarItems() -> [SidebarItem] {
+        var sidebarItems = configured_sidebar_items
+        if getCollections().isEmpty {
+            sidebarItems.removeAll(where: isCollectionsSidebarItem)
+        }
         // update Navigate menu to reflect the sidebar contents
         updateNavigationMenu(sidebarItems)
         return sidebarItems
+    }
+    
+    /// Shows or hides Collections in the sidebar if that has changed since the last update check
+    func updateCollectionsSidebarItem() {
+        let shouldShow = !getCollections().isEmpty
+        let isShown = sidebar_items.contains(where: isCollectionsSidebarItem)
+        guard shouldShow != isShown,
+              configured_sidebar_items.contains(where: isCollectionsSidebarItem)
+        else {
+            return
+        }
+        let previousItems = sidebar_items
+        sidebar_items = getVisibleSidebarItems()
+        let itemsWithCollections = shouldShow ? sidebar_items : previousItems
+        let rows = IndexSet(itemsWithCollections.indices.filter {
+            isCollectionsSidebarItem(itemsWithCollections[$0])
+        })
+        // add or remove only these rows so the others keep their selection and badge
+        if shouldShow {
+            sidebarList.insertItems(at: rows, inParent: nil)
+        } else {
+            sidebarList.removeItems(at: rows, inParent: nil)
+        }
     }
     
     func loadSidebarItemPage(_ page: String) {
@@ -507,9 +551,7 @@ class MainWindowController: NSWindowController {
                 displayUpdateCount()
             } else {
                 // load the page for the first sidebar item
-                let item = sidebar_items[0]
-                loadSidebarItemPage(item.page)
-
+                loadSidebarItemPage(sidebar_items.first?.page ?? MunkiURL.software.rawValue)
             }
         } else {
             updatesOnlyWindowMode()
@@ -670,6 +712,8 @@ class MainWindowController: NSWindowController {
         cached_self_service = SelfService()
         // copy any new custom client resources
         get_custom_resources()
+        // collections may have been added or removed
+        updateCollectionsSidebarItem()
         // pending updates may have changed
         _alertedUserToOutstandingUpdates = false
         // Record the current page before updating the window mode, since that
@@ -689,6 +733,8 @@ class MainWindowController: NSWindowController {
                 updateListPage()
             case "categories":
                 updateCategoriesPage()
+            case "collections", "collection":
+                updateCollectionsPage(filename)
             case "myitems":
                 updateMyItemsPage()
             case "updates":
@@ -724,6 +770,7 @@ class MainWindowController: NSWindowController {
         wkContentController.add(self, name: "showButtonClicked")
         wkContentController.add(self, name: "myItemsButtonClicked")
         wkContentController.add(self, name: "actionButtonClicked")
+        wkContentController.add(self, name: "installAllButtonClicked")
         wkContentController.add(self, name: "changeSelectedCategory")
         wkContentController.add(self, name: "updateOptionalInstallButtonClicked")
         wkContentController.add(self, name: "updateOptionalInstallButtonFinishAction")
@@ -1120,6 +1167,46 @@ class MainWindowController: NSWindowController {
         setInnerHTML(items_html, elementID: "optional_installs_items")
     }
     
+    func updateCollectionsPage(_ filename: String) {
+        // Update the Collections page or the page for one collection with
+        // current data.
+        // Modifies the DOM to avoid ugly browser refresh
+        if getCollections().isEmpty {
+            // Collections is no longer in the sidebar
+            load_page("category-all.html")
+        } else if webView.title == "Item Not Found" {
+            // page_not_found_template.html is displayed, but there might be
+            // something to show now
+            load_page(filename)
+        } else if filename == "collections.html" {
+            setInnerHTML(buildCollectionItemsHTML(), elementID: "optional_installs_items")
+        } else if let collection = displayedCollection() {
+            setInnerHTML(buildItemListHTML(collection.items, sort: false), elementID: "optional_installs_items")
+            updateInstallAllButton()
+        } else {
+            // this collection is gone; let the user know
+            load_page(filename)
+        }
+    }
+    
+    func displayedCollection() -> CollectionItem? {
+        // Returns the collection whose page is displayed, if any
+        let filename = webView.url?.lastPathComponent ?? ""
+        let prefix = "collection-"
+        guard filename.hasPrefix(prefix) else { return nil }
+        return collection(forName: String((filename as NSString).deletingPathExtension.dropFirst(prefix.count)))
+    }
+    
+    func updateInstallAllButton() {
+        // Update the Install All button and progress on a collection's page
+        guard let collection = displayedCollection() else { return }
+        let isDisabled = collection.installableItems().isEmpty
+        setInnerText(collection.progress_text(), elementID: "collection_progress")
+        setInnerText(collection.install_all_text(), elementID: "install_all_button_text")
+        webView.evaluateJavaScript("document.getElementById('install_all_button_text').className = 'msc-button-inner large \(collection.install_all_class())'")
+        webView.evaluateJavaScript("document.getElementById('install_all_button').disabled = \(isDisabled)")
+    }
+    
     func updateListPage() {
         // Update the optional items list page with current data.
         // Modifies the DOM to avoid ugly browser refresh
@@ -1312,7 +1399,11 @@ class MainWindowController: NSWindowController {
         WKWebsiteDataStore.default().removeData(ofTypes: cacheDataTypes, modifiedSince: dateFrom, completionHandler: {})
     }
     
-    func displayPreInstallUninstallAlert(_ alert: PlistDict, action: @escaping (String)->Void, item: String) {
+    func displayPreInstallUninstallAlert(_ alert: PlistDict,
+                                         action: @escaping (String)->Void,
+                                         item: String,
+                                         cancelAction: ((String)->Void)? = nil,
+                                         closedAction: (()->Void)? = nil) {
         // Display an alert sheet before processing item install/upgrade
         // or uninstall
         let defaultAlertTitle = MSCLocalizedString(
@@ -1343,10 +1434,14 @@ class MainWindowController: NSWindowController {
             if modalResponse == .alertFirstButtonReturn {
                 // default is to cancel!
                 msc_log("user", "alert_canceled")
+                cancelAction?(item)
             } else if modalResponse == .alertSecondButtonReturn {
                 msc_log("user", "alert_accepted")
                 // run our completion function
                 action(item)
+            } else {
+                // we closed the alert ourselves, so the user didn't answer
+                closedAction?()
             }
         }))
     }
@@ -1386,6 +1481,63 @@ class MainWindowController: NSWindowController {
         }
     }
     
+    func confirmInstalls(_ item_names: [String], accepted: [String] = []) {
+        // Display any preinstall alerts for the items, one at a time, then
+        // request the items the user didn't cancel
+        guard let item_name = item_names.first else {
+            requestInstalls(accepted)
+            return
+        }
+        let remaining = Array(item_names.dropFirst())
+        guard let alert = optionalItem(forName: item_name)?["preinstall_alert"] else {
+            confirmInstalls(remaining, accepted: accepted + [item_name])
+            return
+        }
+        msc_log("user", "show_alert")
+        displayPreInstallUninstallAlert(
+            alert as? PlistDict ?? PlistDict(),
+            action: { self.confirmInstalls(remaining, accepted: accepted + [$0]) },
+            item: item_name,
+            cancelAction: { _ in self.confirmInstalls(remaining, accepted: accepted) },
+            closedAction: {
+                // Skip only the items with unanswered alerts. If there's no
+                // session, don't start one: it would close whatever alert
+                // replaced this one.
+                if self._update_in_progress {
+                    self.requestInstalls(accepted + remaining.filter({
+                        optionalItem(forName: $0)?["preinstall_alert"] == nil
+                    }))
+                }
+            }
+        )
+    }
+    
+    func requestInstalls(_ item_names: [String]) {
+        // Request several items at once, as if the user had clicked Install
+        // for each one, then start a single session for all of them.
+        // Status may have changed while alerts were displayed, so check again.
+        let items = item_names.compactMap({ optionalItem(forName: $0) }).filter(
+            { $0["status"] as? String == "not-installed" }
+        )
+        if items.isEmpty {
+            return
+        }
+        if !subscribe(items) {
+            displaySelfServiceErrorAlert()
+            return
+        }
+        for item in items {
+            item["status"] = "install-requested"
+            item["updatecheck_needed"] = true
+            updateDOMforOptionalItem(item)
+        }
+        displayUpdateCount()
+        _alertedUserToOutstandingUpdates = false
+        if !_update_in_progress {
+            updateNow()
+        }
+    }
+    
     func update_status_for_item(_ item: OptionalItem) -> Bool {
         /* Attempts to update an item's status; displays an error dialog
          if SelfServeManifest is not writable.
@@ -1393,22 +1545,27 @@ class MainWindowController: NSWindowController {
         if item.update_status() {
             return true
         } else {
-            let errMsg = "Could not update \(WRITEABLE_SELF_SERVICE_MANIFEST_PATH)"
-            msc_debug_log(errMsg)
-            let alertTitle = MSCLocalizedString(
-                "System configuration problem",
-                comment: "System configuration problem alert title")
-            let alertDetail = MSCLocalizedString(
-                "A systems configuration issue is preventing Managed Software " +
-                "Center from operating correctly. The reported issue is: ",
-                comment: "System configuration problem alert detail") + "\n" + errMsg
-            let alert = NSAlert()
-            alert.messageText = alertTitle
-            alert.informativeText = alertDetail
-            alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
-            alert.runModal()
+            displaySelfServiceErrorAlert()
             return false
         }
+    }
+    
+    func displaySelfServiceErrorAlert() {
+        // Tell the user their choices couldn't be saved
+        let errMsg = "Could not update \(WRITEABLE_SELF_SERVICE_MANIFEST_PATH)"
+        msc_debug_log(errMsg)
+        let alertTitle = MSCLocalizedString(
+            "System configuration problem",
+            comment: "System configuration problem alert title")
+        let alertDetail = MSCLocalizedString(
+            "A systems configuration issue is preventing Managed Software " +
+            "Center from operating correctly. The reported issue is: ",
+            comment: "System configuration problem alert detail") + "\n" + errMsg
+        let alert = NSAlert()
+        alert.messageText = alertTitle
+        alert.informativeText = alertDetail
+        alert.addButton(withTitle: MSCLocalizedString("OK", comment: "OK button title"))
+        alert.runModal()
     }
     
     func updateOptionalInstallButtonFinishAction(_ item_name: String) {
@@ -1543,6 +1700,8 @@ class MainWindowController: NSWindowController {
                 self.setInnerHTML(item["status_text"] as? String ?? "", elementID: "\(item_name)_status_text_span")
             }
         }
+        // the item might be in the collection that's displayed
+        updateInstallAllButton()
     }
     
     func changeSelectedCategory(_ category: String) {

@@ -56,6 +56,12 @@ struct SelfService {
         return save_self_service_choices()
     }
     
+    mutating func subscribe(_ item_names: [String]) -> Bool {
+        _installs.formUnion(item_names)
+        _uninstalls.subtract(item_names)
+        return save_self_service_choices()
+    }
+    
     mutating func unsubscribe(_ item_name: String) -> Bool {
         _installs.remove(item_name)
         _uninstalls.insert(item_name)
@@ -93,6 +99,22 @@ func subscribe(_ item: OptionalItem) -> Bool {
             post_install_request_notification("install", item)
             return true
         }
+    }
+    return false
+}
+
+func subscribe(_ items: [OptionalItem]) -> Bool {
+    // Add several items to SelfServeManifest's managed_installs at once, so
+    // an update check can't see only some of them.
+    // Also track user selections.
+    let item_names = items.compactMap({ $0["name"] as? String })
+    var self_service = SelfService()
+    if self_service.subscribe(item_names) {
+        user_install_selections.formUnion(item_names)
+        for item in items {
+            post_install_request_notification("install", item)
+        }
+        return true
     }
     return false
 }
