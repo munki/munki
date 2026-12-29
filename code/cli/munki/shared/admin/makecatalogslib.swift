@@ -53,6 +53,19 @@ func describePlistValue(_ value: Any?) -> String {
     }
 }
 
+/// pkginfo keys whose value is a script that gets written to a file and executed
+private let pkginfoScriptKeys = [
+    "installcheck_script",
+    "uninstallcheck_script",
+    "preinstall_script",
+    "postinstall_script",
+    "preuninstall_script",
+    "postuninstall_script",
+    "uninstall_script",
+    "version_script",
+    "blocking_applications_quit_script",
+]
+
 /// Struct that handles building catalogs
 struct CatalogsMaker {
     var repo: Repo
@@ -329,6 +342,11 @@ struct CatalogsMaker {
                 }
             }
             // sanity checking
+            for key in pkginfoScriptKeys {
+                if let script = pkginfo[key] as? String, let problem = scriptProblem(script, strict: true) {
+                    warnings.append("WARNING: \(pkginfoIdentifier) has an invalid \(key): \(problem)")
+                }
+            }
             if !options.skipPkgCheck {
                 let verified = await verify(pkginfoIdentifier, pkginfo)
                 if !verified, !options.force {

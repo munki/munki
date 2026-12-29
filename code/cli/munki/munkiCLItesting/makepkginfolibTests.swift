@@ -816,3 +816,41 @@ struct installerEnvironmentTests {
         #expect(options.installerEnvironmentDict == ["USER": "CURRENT_CONSOLE_USER", "B": "2"])
     }
 }
+
+struct scriptOptionTests {
+    private let keysAndOptions = [
+        "installcheck_script": "--installcheck-script", "uninstallcheck_script": "--uninstallcheck-script",
+        "preinstall_script": "--preinstall-script", "postinstall_script": "--postinstall-script",
+        "preuninstall_script": "--preuninstall-script", "postuninstall_script": "--postuninstall-script",
+        "uninstall_script": "--uninstall-script", "version_script": "--version-script",
+    ]
+
+    /// Runs makepkginfo with `script` in a file given with `option`
+    private func pkginfo(_ option: String, script: String) throws -> PlistDict {
+        let path = NSTemporaryDirectory() + "scriptOptionTests-" + UUID().uuidString
+        try script.write(toFile: path, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let options = try PkginfoOptions(
+            override: .parse([]), script: .parse([option, path]), dmg: .parse([]), pkg: .parse([]),
+            force: .parse([]), installs: .parse([]), type: .parse(["--nopkg"]), other: .parse([]), hidden: .parse([])
+        )
+        return try makepkginfo(nil, options: options)
+    }
+
+    @Test func aGoodScriptIsUsedUnchanged() throws {
+        let script = "#!/opt/custom/python -s\nprint('hi')\n"
+        for (key, option) in keysAndOptions {
+            #expect(try pkginfo(option, script: script)[key] as? String == script, "\(option)")
+        }
+    }
+
+    @Test func aScriptThatCantRunIsAnErrorForEveryOption() {
+        for option in keysAndOptions.values {
+            for script in ["", "echo hi\n", "#/bin/sh\n", "\n#!/bin/sh\n", "#!/bin/sh\r\necho hi\r\n", "#!/usr/bin/env python3\r\n"] {
+                #expect(throws: MunkiError.self, "\(option) \(script.debugDescription)") {
+                    _ = try pkginfo(option, script: script)
+                }
+            }
+        }
+    }
+}

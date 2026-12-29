@@ -596,6 +596,15 @@ func fileContents(_ path: String) throws -> String {
     }
 }
 
+/// return contents of the script at path, or throw an error if it couldn't be run
+func scriptContents(_ path: String) throws -> String {
+    let script = try fileContents(path)
+    if let problem = scriptProblem(script, strict: true) {
+        throw MunkiError("\(path) is not a valid script: \(problem)")
+    }
+    return script
+}
+
 /// Returns the minimum Munki version a pkginfo should require, given the one it requires now (if any)
 /// and the oldest version that can use what's in it: the current one unless that is older.
 func minimumMunkiVersion(atLeast required: String, current: String?) -> String {
@@ -738,32 +747,31 @@ func makepkginfo(_ filepath: String?,
     }
 
     // add pkginfo scripts if specified
-    // TODO: verify scripts start with a shebang line?
     if let installcheckScript = options.script.installcheckScript {
-        pkginfo["installcheck_script"] = try fileContents(installcheckScript)
+        pkginfo["installcheck_script"] = try scriptContents(installcheckScript)
     }
     if let uninstallcheckScript = options.script.uninstallcheckScript {
-        pkginfo["uninstallcheck_script"] = try fileContents(uninstallcheckScript)
+        pkginfo["uninstallcheck_script"] = try scriptContents(uninstallcheckScript)
     }
     if let postinstallScript = options.script.postinstallScript {
-        pkginfo["postinstall_script"] = try fileContents(postinstallScript)
+        pkginfo["postinstall_script"] = try scriptContents(postinstallScript)
     }
     if let preinstallScript = options.script.preinstallScript {
-        pkginfo["preinstall_script"] = try fileContents(preinstallScript)
+        pkginfo["preinstall_script"] = try scriptContents(preinstallScript)
     }
     if let postuninstallScript = options.script.postuninstallScript {
-        pkginfo["postuninstall_script"] = try fileContents(postuninstallScript)
+        pkginfo["postuninstall_script"] = try scriptContents(postuninstallScript)
     }
     if let preuninstallScript = options.script.preuninstallScript {
-        pkginfo["preuninstall_script"] = try fileContents(preuninstallScript)
+        pkginfo["preuninstall_script"] = try scriptContents(preuninstallScript)
     }
     if let uninstallScript = options.script.uninstallScript {
-        pkginfo["uninstall_script"] = try fileContents(uninstallScript)
+        pkginfo["uninstall_script"] = try scriptContents(uninstallScript)
         pkginfo["uninstall_method"] = "uninstall_script"
         pkginfo["uninstallable"] = true
     }
     if let versionScript = options.script.versionScript {
-        pkginfo["version_script"] = try fileContents(versionScript)
+        pkginfo["version_script"] = try scriptContents(versionScript)
     }
     // more options and pkginfo bits
     if !installeritem.isEmpty || options.type.nopkg {

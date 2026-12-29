@@ -31,3 +31,24 @@ extension StringProtocol {
         }
     }
 }
+
+/// Returns a description of why `script` can't be run, or nil if nothing is wrong with how it starts.
+/// It has to start with a #! line. A Windows line ending there becomes part of the interpreter's path,
+/// which always fails, or part of its last argument, which only some interpreters accept. The second is
+/// only a problem if `strict` is true. We don't check if the interpreter exists.
+func scriptProblem(_ script: String, strict: Bool = false) -> String? {
+    if !script.hasPrefix("#!") {
+        return "it does not start with #!, so it will not run."
+    }
+    let shebangLine = script.utf8.dropFirst(2).prefix(while: { $0 != UInt8(ascii: "\n") })
+    let interpreter = shebangLine
+        .drop(while: { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") })
+        .prefix(while: { $0 != UInt8(ascii: " ") && $0 != UInt8(ascii: "\t") })
+    if interpreter.contains(UInt8(ascii: "\r")) {
+        return "its #! line has a Windows line ending, so it will not run."
+    }
+    if strict, shebangLine.contains(UInt8(ascii: "\r")) {
+        return "its #! line has a Windows line ending, so it might not run."
+    }
+    return nil
+}

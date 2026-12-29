@@ -661,3 +661,63 @@ struct malformedPkginfoTests {
         #expect(try await namesInCatalog(repo, "all") == ["NoCatalogs"])
     }
 }
+
+struct makecatalogsScriptTests {
+    private let scriptKeys = [
+        "installcheck_script", "uninstallcheck_script", "preinstall_script", "postinstall_script", "preuninstall_script",
+        "postuninstall_script", "uninstall_script", "version_script", "blocking_applications_quit_script",
+    ]
+
+    /// Runs makecatalogs on a repo with one item, and checks that the item is in the catalog
+    private func warnings(for extraKeys: PlistDict, options: MakeCatalogOptions = MakeCatalogOptions()) async throws -> [String] {
+        let repo = try ScratchRepo()
+        var pkginfo: PlistDict = ["name": "Foo", "version": "1.0", "catalogs": ["production"], "installer_type": "nopkg"]
+        pkginfo.merge(extraKeys) { _, new in new }
+        try plistToData(pkginfo).write(to: URL(fileURLWithPath: repo.root + "/pkgsinfo/Foo.plist"))
+        var maker = try await CatalogsMaker(repo: repo, options: options)
+        await maker.makecatalogs()
+        #expect(maker.errors.isEmpty)
+        #expect(maker.catalogs["production"]?.count == 1)
+        return maker.warnings
+    }
+
+    @Test func aScriptWithoutAShebangIsAWarningForEveryScriptKey() async throws {
+        for key in scriptKeys {
+            let warnings = try await warnings(for: [key: "echo hi\n"])
+            #expect(warnings == ["WARNING: pkgsinfo/Foo.plist has an invalid \(key): it does not start with #!, so it will not run."])
+        }
+    }
+
+    @Test func aShebangThatIsNotAtTheVeryStartIsAWarning() async throws {
+        for script in ["", "\n#!/bin/sh\n", " #!/bin/sh\n", "#/bin/sh\n"] {
+            let warnings = try await warnings(for: ["preinstall_script": script])
+            #expect(warnings.count == 1, "\(script.debugDescription)")
+            #expect(warnings.first?.contains("does not start with #!") == true)
+        }
+    }
+
+    @Test func aWindowsLineEndingAfterTheShebangIsAWarning() async throws {
+        let warnings = try await warnings(for: ["preinstall_script": "#!/bin/sh\r\necho hi\r\n"])
+        #expect(warnings.count == 1)
+        #expect(warnings.first?.contains("invalid preinstall_script: its #! line has a Windows line ending") == true)
+    }
+
+    @Test func aWindowsLineEndingAfterAnInterpreterArgumentIsAWarning() async throws {
+        let warnings = try await warnings(for: ["preinstall_script": "#!/usr/bin/env python3\r\nprint('hi')\r\n"])
+        #expect(warnings == ["WARNING: pkgsinfo/Foo.plist has an invalid preinstall_script: its #! line has a Windows line ending, so it might not run."])
+    }
+
+    @Test func scriptsAreCheckedWhenPkgsAreNot() async throws {
+        let warnings = try await warnings(for: ["preinstall_script": "echo hi\n"], options: MakeCatalogOptions(skipPkgCheck: true))
+        #expect(warnings.count == 1)
+    }
+
+    @Test func goodScriptsAreNotWarnedAbout() async throws {
+        // any interpreter is fine, and a carriage return later in the script doesn't stop it from starting
+        for script in ["#!/bin/sh\nexit 0\n", "#!/usr/bin/env python3\n", "#! /bin/zsh -f\n", "#!/opt/custom/python", "#!/bin/sh\nprintf 'a\r\n'\n"] {
+            let warnings = try await warnings(for: Dictionary(uniqueKeysWithValues: scriptKeys.map { ($0, script) }))
+            #expect(warnings.isEmpty, "\(script.debugDescription)")
+        }
+        #expect(try await warnings(for: [:]).isEmpty)
+    }
+}
