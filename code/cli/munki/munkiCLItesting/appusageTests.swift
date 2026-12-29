@@ -286,6 +286,8 @@ struct applicationUsageLockingTests {
             try? locker.close()
             released.signal()
         }
+        // run at our quality of service, since we're going to be waiting on it
+        releaser.qualityOfService = Thread.current.qualityOfService
         releaser.start()
         // (and don't leave before it's done with the database, which gets removed when the test ends)
         defer { released.wait() }
