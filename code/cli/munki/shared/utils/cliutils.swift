@@ -82,6 +82,7 @@ final class PipeReader {
         group.enter()
         // a dedicated thread, since this blocks for as long as the process keeps the pipe open;
         // blocking threads from the dispatch pool can starve it when many processes are running
+        let qos = Thread.current.qualityOfService
         let thread = Thread {
             defer { self.group.leave() }
             var pending = Data()
@@ -103,7 +104,7 @@ final class PipeReader {
             }
             try? handle.close()
         }
-        thread.qualityOfService = .userInitiated
+        thread.qualityOfService = qos
         thread.start()
     }
 
@@ -175,6 +176,19 @@ final class AsyncOutcome<T> {
     }
 }
 
+/// Signals `semaphore` when `task` exits. We do this from a thread of our own, at the quality of service
+/// of the caller (who is going to wait on the semaphore), instead of using `terminationHandler`, which
+/// Foundation runs at the default quality of service; a higher priority thread waiting on that gets
+/// flagged as a priority inversion.
+private func signalWhenExited(_ task: Process, _ semaphore: DispatchSemaphore) {
+    let thread = Thread {
+        task.waitUntilExit()
+        semaphore.signal()
+    }
+    thread.qualityOfService = Thread.current.qualityOfService
+    thread.start()
+}
+
 /// A class to run processes synchronously
 class ProcessRunner {
     let task = Process()
@@ -209,8 +223,6 @@ class ProcessRunner {
         task.standardOutput = outputPipe
         task.standardError = errorPipe
         task.standardInput = inputPipe
-        let exitSignal = exitSignal
-        task.terminationHandler = { _ in exitSignal.signal() }
     }
 
     deinit {
@@ -223,6 +235,7 @@ class ProcessRunner {
     }
 
     private func startReading() {
+        signalWhenExited(task, exitSignal)
         reader.start(outputPipe.fileHandleForReading) { [weak self] in self?.processOutput($0) }
         reader.start(errorPipe.fileHandleForReading) { [weak self] in self?.processError($0) }
     }
@@ -341,7 +354,6 @@ func runCLI(_ tool: String,
     task.standardError = errorPipe
     task.standardInput = inputPipe
     let exitSignal = DispatchSemaphore(value: 0)
-    task.terminationHandler = { _ in exitSignal.signal() }
 
     do {
         try task.run()
@@ -351,6 +363,7 @@ func runCLI(_ tool: String,
         return results
     }
     let reader = PipeReader()
+    signalWhenExited(task, exitSignal)
     reader.start(outputPipe.fileHandleForReading) { results.output.append($0) }
     reader.start(errorPipe.fileHandleForReading) { results.error.append($0) }
 

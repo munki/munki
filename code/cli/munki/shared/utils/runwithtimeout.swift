@@ -58,26 +58,34 @@ func runWithTimeout(
     let lock = NSLock()
     var errorData = Data()
     let sawEndOfErrors = DispatchSemaphore(value: 0)
-    errorPipe.fileHandleForReading.readabilityHandler = { handle in
-        let data = handle.availableData
-        if data.isEmpty {
-            // end of file
-            handle.readabilityHandler = nil
-            sawEndOfErrors.signal()
-        } else {
+    let exited = DispatchSemaphore(value: 0)
+    try task.run()
+
+    // We wait on semaphores below, so whatever signals them should run at our own quality of service:
+    // the handlers Foundation runs for pipes and process termination run at the default one, and a
+    // higher priority thread waiting on those gets flagged as a priority inversion.
+    let qos = Thread.current.qualityOfService
+    let errorReader = Thread {
+        let handle = errorPipe.fileHandleForReading
+        while true {
+            let data = handle.availableData
+            if data.isEmpty {
+                break
+            } // end of file
             lock.lock()
             errorData.append(data)
             lock.unlock()
         }
+        sawEndOfErrors.signal()
     }
-    let exited = DispatchSemaphore(value: 0)
-    task.terminationHandler = { _ in exited.signal() }
-    do {
-        try task.run()
-    } catch {
-        errorPipe.fileHandleForReading.readabilityHandler = nil
-        throw error
+    errorReader.qualityOfService = qos
+    errorReader.start()
+    let exitWatcher = Thread {
+        task.waitUntilExit()
+        exited.signal()
     }
+    exitWatcher.qualityOfService = qos
+    exitWatcher.start()
 
     var timedOut = false
     if exited.wait(timeout: .now() + timeout) == .timedOut {
@@ -92,7 +100,6 @@ func runWithTimeout(
     // Give the reader a moment to take the last of the output. If something the process started
     // still has stderr open we don't wait for it: we'd be waiting for that, not for the process.
     _ = sawEndOfErrors.wait(timeout: .now() + 2)
-    errorPipe.fileHandleForReading.readabilityHandler = nil
     lock.lock()
     let errorOutput = String(decoding: errorData, as: UTF8.self)
     lock.unlock()
