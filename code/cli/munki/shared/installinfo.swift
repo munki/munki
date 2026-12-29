@@ -343,6 +343,55 @@ enum ForceInstallStatus: Int {
     case restart = 4 // a force install is about to occur and requires restart
 }
 
+/// Check a list of items for force install parameters, updating status to match.
+/// Enables the unattended_install flag on all overdue items without a RestartAction.
+/// Returns true if any items were changed.
+func checkForceInstalls(
+    in installList: inout [PlistDict],
+    status result: inout ForceInstallStatus,
+    now: Date = Date()
+) -> Bool {
+    // This many hours before a force install deadline, start notifying the user.
+    let FORCE_INSTALL_WARNING_HOURS = 4.0
+
+    let nowPlusWarningHours = now.addingTimeInterval(FORCE_INSTALL_WARNING_HOURS * 3600)
+    var writeback = false
+
+    for (index, install) in installList.enumerated() {
+        guard var forceInstallAfterDate = install["force_install_after_date"] as? Date else {
+            continue
+        }
+        forceInstallAfterDate = subtractTZOffsetFromDate(forceInstallAfterDate)
+        let name = install["name"] as? String ?? "UNKNOWN"
+        display.debug1("Forced install for \(name) at \(forceInstallAfterDate)")
+        let unattendedInstall = install["unattended_install"] as? Bool ?? false
+        if now >= forceInstallAfterDate {
+            if result == .none {
+                result = .now
+            }
+            if let restartAction = install["RestartAction"] as? String {
+                if result == .now, restartAction == "RequireLogout" {
+                    result = .logout
+                } else if result == .now || result == .logout,
+                          ["RequireRestart", "RecommendRestart"].contains(restartAction)
+                {
+                    result = .restart
+                }
+            } else if !unattendedInstall {
+                display.debug1("Setting unattended install for \(name)")
+                var mutableInstall = install
+                mutableInstall["unattended_install"] = true
+                installList[index] = mutableInstall
+                writeback = true
+            }
+        }
+        if result == .none, nowPlusWarningHours >= forceInstallAfterDate {
+            result = .soon
+        }
+    }
+    return writeback
+}
+
 /// Check installable packages and applicable Apple updates
 /// for force install parameters.
 ///
@@ -350,9 +399,6 @@ enum ForceInstallStatus: Int {
 /// It enables the unattended_install flag on all packages which need to be
 /// force installed and do not have a RestartAction.
 func forceInstallPackageCheck() -> ForceInstallStatus {
-    // This many hours before a force install deadline, start notifying the user.
-    let FORCE_INSTALL_WARNING_HOURS = 4.0
-
     var result = ForceInstallStatus.none
 
     var installInfoTypes = [
@@ -365,50 +411,14 @@ func forceInstallPackageCheck() -> ForceInstallStatus {
     }
 
     let now = Date()
-    let nowPlusWarningHours = Date(timeIntervalSinceNow: FORCE_INSTALL_WARNING_HOURS * 3600)
 
     for (infoPlist, plistKey) in installInfoTypes {
         let infoPlistPath = managedInstallsDir(subpath: infoPlist)
-        guard var installInfo = (try? readPlist(fromFile: infoPlistPath)) as? PlistDict, let installList = installInfo[plistKey] as? [PlistDict] else {
+        guard var installInfo = (try? readPlist(fromFile: infoPlistPath)) as? PlistDict, var installList = installInfo[plistKey] as? [PlistDict] else {
             continue
         }
-        var writeback = false
-
-        for (index, install) in installList.enumerated() {
-            guard var forceInstallAfterDate = install["force_install_after_date"] as? Date else {
-                continue
-            }
-            forceInstallAfterDate = subtractTZOffsetFromDate(forceInstallAfterDate)
-            let name = install["name"] as? String ?? "UNKNOWN"
-            display.debug1("Forced install for \(name) at \(forceInstallAfterDate)")
-            let unattendedInstall = install["unattended_install"] as? Bool ?? false
-            if now >= forceInstallAfterDate {
-                if result == .none {
-                    result = .now
-                }
-                if let restartAction = install["RestartAction"] as? String {
-                    if result == .now, restartAction == "RequireLogout" {
-                        result = .logout
-                    } else if result == .now || result == .logout,
-                              ["RequireRestart", "RecommendRestart"].contains(restartAction)
-                    {
-                        result = .restart
-                    }
-                } else if !unattendedInstall {
-                    display.debug1("Setting unattended install for \(name)")
-                    var mutableInstall = install
-                    mutableInstall["unattended_install"] = true
-                    var mutableList = installList
-                    mutableList[index] = mutableInstall
-                    installInfo[plistKey] = mutableList
-                    writeback = true
-                }
-            }
-            if result == .none, nowPlusWarningHours >= forceInstallAfterDate {
-                result = .soon
-            }
-        }
-        if writeback {
+        if checkForceInstalls(in: &installList, status: &result, now: now) {
+            installInfo[plistKey] = installList
             try? writePlist(installInfo, toFile: infoPlistPath)
         }
     }
