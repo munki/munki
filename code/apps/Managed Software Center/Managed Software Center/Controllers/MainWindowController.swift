@@ -21,6 +21,7 @@ class MainWindowController: NSWindowController {
     var _update_in_progress = false
     var _obnoxiousNotificationMode = false
     var managedsoftwareupdate_task = ""
+    var install_session_start = Date.distantPast
     var cached_self_service = SelfService()
     var alert_controller = MSCAlertController()
     var htmlDir = ""
@@ -560,7 +561,16 @@ class MainWindowController: NSWindowController {
             resetAndReload()
             return
         }
-        let lastCheckResult = munkiPref("LastCheckResult") as? Int ?? 0
+        var lastCheckResult = munkiPref("LastCheckResult") as? Int ?? 0
+        if tasktype == "installwithnologout",
+           let lastCheckDate = munkiPref("LastCheckDate") as? Date,
+           lastCheckDate < install_session_start
+        {
+            // install sessions don't check for updates, so this result is
+            // left over from an earlier session. (A failed preflight does
+            // record a new result during an install session)
+            lastCheckResult = 0
+        }
         if sessionResult != 0 || lastCheckResult < 0 {
             var alertMessageText = MSCLocalizedString(
                 "Update check failed", comment: "Update Check Failed title")
@@ -903,6 +913,7 @@ class MainWindowController: NSWindowController {
             status_controller._status_message = MSCLocalizedString(
                 "Updating...", comment: "Updating message")
         }
+        install_session_start = Date()
         do {
             try justUpdate()
         } catch {
