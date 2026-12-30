@@ -472,3 +472,28 @@ struct listFilesRecursivelyTests {
         }
     }
 }
+
+struct pathIsExecutableFileTests {
+    private func file(mode: Int) -> String {
+        let path = NSTemporaryDirectory() + "exec-" + UUID().uuidString
+        FileManager.default.createFile(atPath: path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: mode])
+        return path
+    }
+
+    @Test(arguments: [0o700, 0o750, 0o744, 0o755]) func aFileWithAnyExecuteBitIsExecutable(mode: Int) {
+        let path = file(mode: mode)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(pathIsExecutableFile(path), "mode \(String(mode, radix: 8))")
+    }
+
+    @Test(arguments: [0o644, 0o600, 0o000]) func aFileWithNoExecuteBitIsNot(mode: Int) {
+        let path = file(mode: mode)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(!pathIsExecutableFile(path), "mode \(String(mode, radix: 8))")
+    }
+
+    @Test func aDirectoryOrAMissingPathIsNotAnExecutableFile() {
+        #expect(!pathIsExecutableFile("/usr"))
+        #expect(!pathIsExecutableFile(NSTemporaryDirectory() + "missing-" + UUID().uuidString))
+    }
+}

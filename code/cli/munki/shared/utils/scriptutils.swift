@@ -272,5 +272,10 @@ func runExternalScript(_ scriptPath: String, arguments: [String] = [], allowInse
         throw ProcessError.error(description: "Skipping execution: \(detail)")
     }
 
-    return try await runCliAsync(scriptPath, arguments: arguments, timeout: timeout)
+    let result = try await runCliAsync(scriptPath, arguments: arguments, timeout: timeout)
+    if !result.failureDetail.isEmpty {
+        // the script could not be launched
+        throw ProcessError.error(description: result.failureDetail)
+    }
+    return result
 }
