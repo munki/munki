@@ -310,7 +310,15 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
             // remove mountpoint sequence to make relative path
             resolvedItem = String(resolvedItem.dropFirst(mountpointPattern.count))
         }
+        dragNDropItem = resolvedItem
+        // with no name to copy it as, the item would replace the destination folder
+        guard !["", "/", "."].contains((resolvedItem as NSString).lastPathComponent) else {
+            throw MunkiError("\(options.dmg.item ?? resolvedItem) is not the name of an item on the disk image.")
+        }
         let itempath = (mountpoint as NSString).appendingPathComponent(resolvedItem)
+        guard pathExists(itempath) else {
+            throw MunkiError("\(resolvedItem) not found on disk image.")
+        }
         if pathIsDirectory(itempath), !isApplication(itempath) {
             let appNames = applicationsInDirectory(itempath)
             if !appNames.isEmpty {
@@ -331,16 +339,6 @@ func createPkgInfoForDragNDrop(_ mountpoint: String, options: PkginfoOptions) th
 
     if !installsitem.isEmpty {
         var itemsToCopyItem = PlistDict()
-        var mountpointPattern = mountpoint
-        if !mountpointPattern.hasSuffix("/") {
-            mountpointPattern += "/"
-        }
-        if dragNDropItem.hasPrefix(mountpointPattern) {
-            let startIndex = dragNDropItem.index(
-                dragNDropItem.startIndex, offsetBy: mountpointPattern.count
-            )
-            dragNDropItem = String(dragNDropItem[startIndex...])
-        }
         var destItem = dragNDropItem
         if let destitemname = options.dmg.destitemname {
             destItem = destitemname
