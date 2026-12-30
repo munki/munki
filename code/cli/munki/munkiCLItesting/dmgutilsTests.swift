@@ -346,3 +346,18 @@ struct retryingWhileBusyTests {
         #expect(calls == 1)
     }
 }
+
+struct setPermissionsTests {
+    /// The current user and group, so chown works without root
+    private func itemInfo(mode: String) -> PlistDict {
+        return ["user": String(getuid()), "group": String(getgid()), "mode": mode]
+    }
+
+    @Test func aFailureToSetTheModeIsReturned() throws {
+        let path = NSTemporaryDirectory() + "setPermissions-" + UUID().uuidString
+        try Data().write(to: URL(fileURLWithPath: path))
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(setPermissions(itemInfo(mode: "not-a-mode"), path: path) != 0)
+        #expect(setPermissions(itemInfo(mode: "o-w,go+rX"), path: path) == 0)
+    }
+}
