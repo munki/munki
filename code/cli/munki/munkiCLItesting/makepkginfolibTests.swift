@@ -122,54 +122,56 @@ func cleanUpDiskImageScratch(_ scratch: String) {
     try? FileManager.default.removeItem(atPath: scratch)
 }
 
-struct writableDiskImageTests {
-    /// Makes a disk image of the given format holding a small application, in a scratch directory.
-    /// Returns the path to the image, and the scratch directory to clean up.
-    private func makeDiskImage(format: String) throws -> (image: String, scratch: String) {
-        let scratch = NSTemporaryDirectory() + "pkginfo-dmg-" + UUID().uuidString
-        let appContents = scratch + "/source/Foo.app/Contents"
-        try FileManager.default.createDirectory(atPath: appContents, withIntermediateDirectories: true)
-        let info: PlistDict = [
-            "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
-        ]
-        try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
-        let image = scratch + "/Foo-\(format).dmg"
-        try createTestDiskImage(from: scratch + "/source", format: format, volumeName: "FooVol", at: image)
-        return (image, scratch)
-    }
+extension DiskImageTests {
+    struct writableDiskImageTests {
+        /// Makes a disk image of the given format holding a small application, in a scratch directory.
+        /// Returns the path to the image, and the scratch directory to clean up.
+        private func makeDiskImage(format: String) throws -> (image: String, scratch: String) {
+            let scratch = NSTemporaryDirectory() + "pkginfo-dmg-" + UUID().uuidString
+            let appContents = scratch + "/source/Foo.app/Contents"
+            try FileManager.default.createDirectory(atPath: appContents, withIntermediateDirectories: true)
+            let info: PlistDict = [
+                "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+            ]
+            try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
+            let image = scratch + "/Foo-\(format).dmg"
+            try createTestDiskImage(from: scratch + "/source", format: format, volumeName: "FooVol", at: image)
+            return (image, scratch)
+        }
 
-    private func options(_ hidden: [String] = []) throws -> PkginfoOptions {
-        return try PkginfoOptions(
-            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
-            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
-            hidden: .parse(hidden)
-        )
-    }
+        private func options(_ hidden: [String] = []) throws -> PkginfoOptions {
+            return try PkginfoOptions(
+                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
+                hidden: .parse(hidden)
+            )
+        }
 
-    @Test func aReadOnlyDiskImageGetsAHash() throws {
-        let (image, scratch) = try makeDiskImage(format: "UDZO")
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(image, options: options())
-        #expect((pkginfo["installer_item_hash"] as? String)?.count == 64)
-        #expect(pkginfo["installer_item_size"] is Int)
-    }
+        @Test func aReadOnlyDiskImageGetsAHash() throws {
+            let (image, scratch) = try makeDiskImage(format: "UDZO")
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(image, options: options())
+            #expect((pkginfo["installer_item_hash"] as? String)?.count == 64)
+            #expect(pkginfo["installer_item_size"] is Int)
+        }
 
-    @Test func aWritableDiskImageGetsNoHashAtAll() throws {
-        let (image, scratch) = try makeDiskImage(format: "UDRW")
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(image, options: options())
-        #expect(pkginfo["installer_item_hash"] == nil)
-        // the rest of the pkginfo is still made
-        #expect(pkginfo["name"] as? String == "Foo")
-        #expect(pkginfo["installer_item_size"] is Int)
-    }
+        @Test func aWritableDiskImageGetsNoHashAtAll() throws {
+            let (image, scratch) = try makeDiskImage(format: "UDRW")
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(image, options: options())
+            #expect(pkginfo["installer_item_hash"] == nil)
+            // the rest of the pkginfo is still made
+            #expect(pkginfo["name"] as? String == "Foo")
+            #expect(pkginfo["installer_item_size"] is Int)
+        }
 
-    @Test func aWritableDiskImageGetsNoHashEvenWhenWarningsAreOff() throws {
-        let (image, scratch) = try makeDiskImage(format: "UDRW")
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(image, options: options(["--no-print-warnings"]))
-        #expect(pkginfo["installer_item_hash"] == nil)
+        @Test func aWritableDiskImageGetsNoHashEvenWhenWarningsAreOff() throws {
+            let (image, scratch) = try makeDiskImage(format: "UDRW")
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(image, options: options(["--no-print-warnings"]))
+            #expect(pkginfo["installer_item_hash"] == nil)
+        }
     }
 }
 
@@ -197,55 +199,57 @@ struct minimumMunkiVersionTests {
     }
 }
 
-struct uninstallerPackageTests {
-    private func options(_ pkgArguments: [String], other: [String] = []) throws -> PkginfoOptions {
-        return try PkginfoOptions(
-            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse(pkgArguments),
-            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse(other),
-            hidden: .parse([])
-        )
-    }
+extension DiskImageTests {
+    struct uninstallerPackageTests {
+        private func options(_ pkgArguments: [String], other: [String] = []) throws -> PkginfoOptions {
+            return try PkginfoOptions(
+                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse(pkgArguments),
+                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse(other),
+                hidden: .parse([])
+            )
+        }
 
-    /// Makes a disk image with an application on it, and a stand-in uninstaller item, in a scratch directory
-    private func makeItems() throws -> (installer: String, uninstaller: String, scratch: String) {
-        let scratch = NSTemporaryDirectory() + "pkginfo-uninstall-" + UUID().uuidString
-        let appContents = scratch + "/source/Foo.app/Contents"
-        try FileManager.default.createDirectory(atPath: appContents, withIntermediateDirectories: true)
-        let info: PlistDict = [
-            "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
-        ]
-        try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
-        let installer = scratch + "/Foo.dmg"
-        try createTestDiskImage(from: scratch + "/source", format: "UDZO", volumeName: "FooVol", at: installer)
-        let uninstaller = scratch + "/Uninstall-Foo.pkg"
-        try Data("pretend uninstaller".utf8).write(to: URL(fileURLWithPath: uninstaller))
-        return (installer, uninstaller, scratch)
-    }
+        /// Makes a disk image with an application on it, and a stand-in uninstaller item, in a scratch directory
+        private func makeItems() throws -> (installer: String, uninstaller: String, scratch: String) {
+            let scratch = NSTemporaryDirectory() + "pkginfo-uninstall-" + UUID().uuidString
+            let appContents = scratch + "/source/Foo.app/Contents"
+            try FileManager.default.createDirectory(atPath: appContents, withIntermediateDirectories: true)
+            let info: PlistDict = [
+                "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
+                "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+            ]
+            try plistToData(info).write(to: URL(fileURLWithPath: appContents + "/Info.plist"))
+            let installer = scratch + "/Foo.dmg"
+            try createTestDiskImage(from: scratch + "/source", format: "UDZO", volumeName: "FooVol", at: installer)
+            let uninstaller = scratch + "/Uninstall-Foo.pkg"
+            try Data("pretend uninstaller".utf8).write(to: URL(fileURLWithPath: uninstaller))
+            return (installer, uninstaller, scratch)
+        }
 
-    @Test func anUninstallerPackageRequiresMunki62() throws {
-        let (installer, uninstaller, scratch) = try makeItems()
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(installer, options: options(["--uninstallerpkg", uninstaller]))
-        #expect(pkginfo["uninstall_method"] as? String == "uninstall_package")
-        #expect(pkginfo["minimum_munki_version"] as? String == "6.2")
-        #expect(pkginfo["uninstaller_item_location"] as? String == "Uninstall-Foo.pkg")
-    }
+        @Test func anUninstallerPackageRequiresMunki62() throws {
+            let (installer, uninstaller, scratch) = try makeItems()
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(installer, options: options(["--uninstallerpkg", uninstaller]))
+            #expect(pkginfo["uninstall_method"] as? String == "uninstall_package")
+            #expect(pkginfo["minimum_munki_version"] as? String == "6.2")
+            #expect(pkginfo["uninstaller_item_location"] as? String == "Uninstall-Foo.pkg")
+        }
 
-    @Test func withoutAnUninstallerPackageNoMinimumVersionIsSet() throws {
-        let (installer, _, scratch) = try makeItems()
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(installer, options: options([]))
-        #expect(pkginfo["minimum_munki_version"] == nil)
-    }
+        @Test func withoutAnUninstallerPackageNoMinimumVersionIsSet() throws {
+            let (installer, _, scratch) = try makeItems()
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(installer, options: options([]))
+            #expect(pkginfo["minimum_munki_version"] == nil)
+        }
 
-    @Test func aHigherMinimumVersionGivenOnTheCommandLineIsKept() throws {
-        let (installer, uninstaller, scratch) = try makeItems()
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(
-            installer, options: options(["--uninstallerpkg", uninstaller], other: ["--minimum-munki-version", "7.0"])
-        )
-        #expect(pkginfo["minimum_munki_version"] as? String == "7.0")
+        @Test func aHigherMinimumVersionGivenOnTheCommandLineIsKept() throws {
+            let (installer, uninstaller, scratch) = try makeItems()
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(
+                installer, options: options(["--uninstallerpkg", uninstaller], other: ["--minimum-munki-version", "7.0"])
+            )
+            #expect(pkginfo["minimum_munki_version"] as? String == "7.0")
+        }
     }
 }
 
@@ -354,99 +358,101 @@ struct pkgsPathTests {
     }
 }
 
-struct diskImageProblemsTests {
-    /// Builds a disk image from the files given (path inside the image: contents), and a scratch directory to clean up.
-    /// `packages` are also made into real installer packages with pkgbuild, at those paths.
-    private func makeDiskImage(files: [String: String] = [:], packages: [String] = []) throws -> (image: String, scratch: String) {
-        let scratch = NSTemporaryDirectory() + "pkginfo-dmgproblems-" + UUID().uuidString
-        let source = scratch + "/source"
-        try FileManager.default.createDirectory(atPath: source, withIntermediateDirectories: true)
-        for (path, contents) in files {
-            let full = source + "/" + path
-            try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try Data(contents.utf8).write(to: URL(fileURLWithPath: full))
+extension DiskImageTests {
+    struct diskImageProblemsTests {
+        /// Builds a disk image from the files given (path inside the image: contents), and a scratch directory to clean up.
+        /// `packages` are also made into real installer packages with pkgbuild, at those paths.
+        private func makeDiskImage(files: [String: String] = [:], packages: [String] = []) throws -> (image: String, scratch: String) {
+            let scratch = NSTemporaryDirectory() + "pkginfo-dmgproblems-" + UUID().uuidString
+            let source = scratch + "/source"
+            try FileManager.default.createDirectory(atPath: source, withIntermediateDirectories: true)
+            for (path, contents) in files {
+                let full = source + "/" + path
+                try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try Data(contents.utf8).write(to: URL(fileURLWithPath: full))
+            }
+            for package in packages {
+                let full = source + "/" + package
+                try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                let result = runCLI("/usr/bin/pkgbuild", arguments: ["--nopayload", "--identifier", "com.example.test", "--version", "1.0", full])
+                guard result.exitcode == 0 else { throw MunkiError("pkgbuild failed: \(result.error)") }
+            }
+            let image = scratch + "/Test.dmg"
+            try createTestDiskImage(from: source, format: "UDZO", volumeName: "ProblemVol", at: image)
+            return (image, scratch)
         }
-        for package in packages {
-            let full = source + "/" + package
-            try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            let result = runCLI("/usr/bin/pkgbuild", arguments: ["--nopayload", "--identifier", "com.example.test", "--version", "1.0", full])
-            guard result.exitcode == 0 else { throw MunkiError("pkgbuild failed: \(result.error)") }
+
+        private func options(_ pkgArguments: [String] = []) throws -> PkginfoOptions {
+            return try PkginfoOptions(
+                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse(pkgArguments),
+                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
+                hidden: .parse([])
+            )
         }
-        let image = scratch + "/Test.dmg"
-        try createTestDiskImage(from: source, format: "UDZO", volumeName: "ProblemVol", at: image)
-        return (image, scratch)
-    }
 
-    private func options(_ pkgArguments: [String] = []) throws -> PkginfoOptions {
-        return try PkginfoOptions(
-            override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse(pkgArguments),
-            force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]),
-            hidden: .parse([])
-        )
-    }
-
-    /// The message of the error makepkginfo() throws, or nil if it doesn't throw
-    private func errorMessage(_ image: String, _ pkgArguments: [String] = []) throws -> String? {
-        do {
-            _ = try makepkginfo(image, options: options(pkgArguments))
-            return nil
-        } catch let error as MunkiError {
-            return error.description
+        /// The message of the error makepkginfo() throws, or nil if it doesn't throw
+        private func errorMessage(_ image: String, _ pkgArguments: [String] = []) throws -> String? {
+            do {
+                _ = try makepkginfo(image, options: options(pkgArguments))
+                return nil
+            } catch let error as MunkiError {
+                return error.description
+            }
         }
-    }
 
-    @Test func aPackageNamedOnTheImageIsUsed() throws {
-        let (image, scratch) = try makeDiskImage(packages: ["sub/Foo.pkg"])
-        defer { cleanUpDiskImageScratch(scratch) }
-        let pkginfo = try makepkginfo(image, options: options(["--pkgname", "sub/Foo.pkg"]))
-        #expect(pkginfo["package_path"] as? String == "sub/Foo.pkg")
-        #expect(pkginfo["installer_item_hash"] is String)
-        #expect(!diskImageIsMounted(image))
-    }
+        @Test func aPackageNamedOnTheImageIsUsed() throws {
+            let (image, scratch) = try makeDiskImage(packages: ["sub/Foo.pkg"])
+            defer { cleanUpDiskImageScratch(scratch) }
+            let pkginfo = try makepkginfo(image, options: options(["--pkgname", "sub/Foo.pkg"]))
+            #expect(pkginfo["package_path"] as? String == "sub/Foo.pkg")
+            #expect(pkginfo["installer_item_hash"] is String)
+            #expect(!diskImageIsMounted(image))
+        }
 
-    @Test func aPackageThatIsNotOnTheImageIsAnErrorAndTheImageIsEjected() throws {
-        let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
-        defer { cleanUpDiskImageScratch(scratch) }
-        let message = try errorMessage(image, ["--pkgname", "Missing.pkg"])
-        #expect(message?.contains("There is no package named Missing.pkg") == true)
-        #expect(!diskImageIsMounted(image))
-    }
+        @Test func aPackageThatIsNotOnTheImageIsAnErrorAndTheImageIsEjected() throws {
+            let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
+            defer { cleanUpDiskImageScratch(scratch) }
+            let message = try errorMessage(image, ["--pkgname", "Missing.pkg"])
+            #expect(message?.contains("There is no package named Missing.pkg") == true)
+            #expect(!diskImageIsMounted(image))
+        }
 
-    @Test func aPkgnameThatIsNotAPackageIsAnErrorNotAnAlmostEmptyPkginfo() throws {
-        let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
-        defer { cleanUpDiskImageScratch(scratch) }
-        let message = try errorMessage(image, ["--pkgname", "readme.txt"])
-        #expect(message?.contains("is not a package") == true)
-        #expect(!diskImageIsMounted(image))
-    }
+        @Test func aPkgnameThatIsNotAPackageIsAnErrorNotAnAlmostEmptyPkginfo() throws {
+            let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
+            defer { cleanUpDiskImageScratch(scratch) }
+            let message = try errorMessage(image, ["--pkgname", "readme.txt"])
+            #expect(message?.contains("is not a package") == true)
+            #expect(!diskImageIsMounted(image))
+        }
 
-    @Test func aPackageThatCantBeReadEjectsTheImageToo() throws {
-        // "Bad.pkg" is a text file, not a package; reading its metadata fails
-        let (image, scratch) = try makeDiskImage(files: ["Bad.pkg": "not a package"])
-        defer { cleanUpDiskImageScratch(scratch) }
-        #expect(try errorMessage(image) != nil)
-        #expect(!diskImageIsMounted(image))
-        #expect(try errorMessage(image, ["--pkgname", "Bad.pkg"]) != nil)
-        #expect(!diskImageIsMounted(image))
-    }
+        @Test func aPackageThatCantBeReadEjectsTheImageToo() throws {
+            // "Bad.pkg" is a text file, not a package; reading its metadata fails
+            let (image, scratch) = try makeDiskImage(files: ["Bad.pkg": "not a package"])
+            defer { cleanUpDiskImageScratch(scratch) }
+            #expect(try errorMessage(image) != nil)
+            #expect(!diskImageIsMounted(image))
+            #expect(try errorMessage(image, ["--pkgname", "Bad.pkg"]) != nil)
+            #expect(!diskImageIsMounted(image))
+        }
 
-    @Test func anImageWithNothingToInstallSaysWhy() throws {
-        let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
-        defer { cleanUpDiskImageScratch(scratch) }
-        let message = try errorMessage(image)
-        #expect(message?.contains("Could not find a supported installer item in") == true)
-        // (and the reason, which used to be thrown away)
-        #expect(message?.contains("No application found on disk image") == true)
-        #expect(!diskImageIsMounted(image))
-    }
+        @Test func anImageWithNothingToInstallSaysWhy() throws {
+            let (image, scratch) = try makeDiskImage(files: ["readme.txt": "hello"])
+            defer { cleanUpDiskImageScratch(scratch) }
+            let message = try errorMessage(image)
+            #expect(message?.contains("Could not find a supported installer item in") == true)
+            // (and the reason, which used to be thrown away)
+            #expect(message?.contains("No application found on disk image") == true)
+            #expect(!diskImageIsMounted(image))
+        }
 
-    @Test func anImageThatWasAlreadyMountedIsLeftMounted() throws {
-        let (image, scratch) = try makeDiskImage(packages: ["Foo.pkg"])
-        defer { cleanUpDiskImageScratch(scratch) }
-        let mountpoint = try mountdmg(image)
-        defer { try? unmountdmg(mountpoint) }
-        _ = try makepkginfo(image, options: options())
-        #expect(eventually { diskImageIsMounted(image) })
+        @Test func anImageThatWasAlreadyMountedIsLeftMounted() throws {
+            let (image, scratch) = try makeDiskImage(packages: ["Foo.pkg"])
+            defer { cleanUpDiskImageScratch(scratch) }
+            let mountpoint = try mountdmg(image)
+            defer { try? unmountdmg(mountpoint) }
+            _ = try makepkginfo(image, options: options())
+            #expect(eventually { diskImageIsMounted(image) })
+        }
     }
 }
 
@@ -612,6 +618,11 @@ struct catalogOptionTests {
         #expect(options.catalog.count == 1)
         #expect(isValidCatalogName(options.catalog[0]))
     }
+
+    @Test func anEmptyDefaultCatalogPreferenceIsIgnored() {
+        #expect(defaultCatalogName(fromPref: "") == "testing")
+        #expect(defaultCatalogName(fromPref: "production") == "production")
+    }
 }
 
 struct diskImageItemPathTests {
@@ -668,6 +679,37 @@ struct diskImageItemPathTests {
         options.dmg.item = "Foo.app"
         let pkginfo = try createPkgInfoForDragNDrop(scratch + "/mounted", options: options)
         #expect(pkginfo["name"] as? String == "Foo")
+    }
+
+    @Test func theItemMustBeSomethingOnTheImage() throws {
+        let mount = NSTemporaryDirectory() + "item-path-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: mount) }
+        let apps = ["Foo.app", "Sub/Bar.app"]
+        for app in apps {
+            let contents = mount + "/\(app)/Contents"
+            try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
+            try plistToData(["CFBundlePackageType": "APPL", "CFBundleShortVersionString": "2.5"] as PlistDict)
+                .write(to: URL(fileURLWithPath: contents + "/Info.plist"))
+        }
+        func pkginfo(item: String) throws -> PlistDict {
+            var options = try PkginfoOptions(
+                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]), hidden: .parse([])
+            )
+            options.dmg.item = item
+            return try createPkgInfoForDragNDrop(mount, options: options)
+        }
+        for app in apps {
+            for item in [app, mount + "/" + app] {
+                let info = try pkginfo(item: item)
+                #expect(info["version"] as? String == "2.5", "\(item)")
+                #expect((info["items_to_copy"] as? [PlistDict])?.first?["source_item"] as? String == app, "\(item)")
+            }
+        }
+        // missing items, then ones with no name, which would replace the destination folder itself
+        for item in ["Missing.app", mount + "/Missing.app", mount + "/", "/", ".", "Foo.app/."] {
+            #expect(throws: MunkiError.self, "\(item)") { try pkginfo(item: item) }
+        }
     }
 }
 

@@ -234,18 +234,17 @@ func installItem(_ item: PlistDict) async -> (Int, Bool) {
     case "pkg_install":
         (retcode, needToRestart) = await handleApplePackageInstall(pkginfo: item, itemPath: installerItemPath)
     case "copy_from_dmg":
-        if let itemList = item["items_to_copy"] as? [PlistDict] {
-            retcode = await copyFromDmg(dmgPath: installerItemPath, itemList: itemList)
-            if retcode == 0, requiresRestartForInstall(item) {
-                needToRestart = true
-            }
+        // (copyFromDmg returns an error if there are no items to copy)
+        let itemList = item["items_to_copy"] as? [PlistDict] ?? []
+        retcode = await copyFromDmg(dmgPath: installerItemPath, itemList: itemList)
+        if retcode == 0, requiresRestartForInstall(item) {
+            needToRestart = true
         }
     case "stage_os_installer":
-        if let itemList = item["items_to_copy"] as? [PlistDict] {
-            retcode = await copyFromDmg(dmgPath: installerItemPath, itemList: itemList)
-            if retcode == 0 {
-                recordStagedOSInstaller(item)
-            }
+        let itemList = item["items_to_copy"] as? [PlistDict] ?? []
+        retcode = await copyFromDmg(dmgPath: installerItemPath, itemList: itemList)
+        if retcode == 0 {
+            recordStagedOSInstaller(item)
         }
     case "nopkg":
         needToRestart = requiresRestartForInstall(item)

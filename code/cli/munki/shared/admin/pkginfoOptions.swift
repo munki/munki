@@ -436,16 +436,22 @@ struct AdditionalPkginfoOptions: ParsableArguments {
             throw ValidationError(invalidCatalogNameMessage(name))
         }
         if catalog.isEmpty {
-            if let defaultCatalog = adminPref("default_catalog") as? String {
-                if !isValidCatalogName(defaultCatalog) {
-                    throw ValidationError(invalidCatalogNameMessage(defaultCatalog) + " (It is the default_catalog preference.)")
-                }
-                catalog.append(defaultCatalog)
-            } else {
-                catalog.append("testing")
+            let defaultCatalog = defaultCatalogName(fromPref: adminPref("default_catalog"))
+            if !isValidCatalogName(defaultCatalog) {
+                throw ValidationError(invalidCatalogNameMessage(defaultCatalog) + " (It is the default_catalog preference.)")
             }
+            catalog.append(defaultCatalog)
         }
     }
+}
+
+/// The catalog to use when none is given: the default_catalog preference, or "testing" if that is
+/// missing or empty (`munkiimport --configure` stores an empty string if it is left blank)
+func defaultCatalogName(fromPref pref: Any?) -> String {
+    if let name = pref as? String, !name.isEmpty {
+        return name
+    }
+    return "testing"
 }
 
 /// The message for a catalog name that can't be used

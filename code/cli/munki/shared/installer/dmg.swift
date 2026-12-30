@@ -47,7 +47,7 @@ func setPermissions(_ itemInfo: PlistDict, path: String) -> Int {
     let chmodResult = runCLI("/bin/chmod", arguments: ["-R", mode, path])
     if chmodResult.exitcode != 0 {
         display.error("Error setting mode for \(itemName): \(chmodResult.error)")
-        return chownResult.exitcode
+        return chmodResult.exitcode
     }
 
     // success!
