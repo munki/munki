@@ -674,6 +674,37 @@ struct diskImageItemPathTests {
         let pkginfo = try createPkgInfoForDragNDrop(scratch + "/mounted", options: options)
         #expect(pkginfo["name"] as? String == "Foo")
     }
+
+    @Test func theItemMustBeSomethingOnTheImage() throws {
+        let mount = NSTemporaryDirectory() + "item-path-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: mount) }
+        let apps = ["Foo.app", "Sub/Bar.app"]
+        for app in apps {
+            let contents = mount + "/\(app)/Contents"
+            try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
+            try plistToData(["CFBundlePackageType": "APPL", "CFBundleShortVersionString": "2.5"] as PlistDict)
+                .write(to: URL(fileURLWithPath: contents + "/Info.plist"))
+        }
+        func pkginfo(item: String) throws -> PlistDict {
+            var options = try PkginfoOptions(
+                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]), hidden: .parse([])
+            )
+            options.dmg.item = item
+            return try createPkgInfoForDragNDrop(mount, options: options)
+        }
+        for app in apps {
+            for item in [app, mount + "/" + app] {
+                let info = try pkginfo(item: item)
+                #expect(info["version"] as? String == "2.5", "\(item)")
+                #expect((info["items_to_copy"] as? [PlistDict])?.first?["source_item"] as? String == app, "\(item)")
+            }
+        }
+        // missing items, then ones with no name, which would replace the destination folder itself
+        for item in ["Missing.app", mount + "/Missing.app", mount + "/", "/", ".", "Foo.app/."] {
+            #expect(throws: MunkiError.self, "\(item)") { try pkginfo(item: item) }
+        }
+    }
 }
 
 struct supportedArchitecturesTests {
