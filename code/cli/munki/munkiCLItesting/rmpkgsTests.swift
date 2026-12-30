@@ -894,4 +894,17 @@ extension receiptDatabaseTests {
         try db.add("com.example.pkgA", files: ["usr/local/a"])
         #expect(await removePackages(["com.example.gone"], listFiles: true) == -4)
     }
+
+    @Test func onlyARealRemovalRemovesTheReceiptWhenThereAreNoFilesToRemove() async throws {
+        // the packages share their only file, so there's nothing to remove when just one is removed
+        let db = try ScratchReceiptDB()
+        try db.add("com.example.pkgA", files: ["usr/local/shared"])
+        try db.add("com.example.pkgB", files: ["usr/local/shared"])
+        for (listFiles, noRemoveReceipts) in [(true, false), (false, true)] {
+            _ = await removePackages(["com.example.pkgA"], listFiles: listFiles, noRemoveReceipts: noRemoveReceipts, noUpdateApplePkgDB: true)
+            #expect(try pkgIdsMissingFromPkgDB(["com.example.pkgA"]).isEmpty, "listFiles: \(listFiles), noRemoveReceipts: \(noRemoveReceipts)")
+        }
+        #expect(await removePackages(["com.example.pkgA"], noUpdateApplePkgDB: true) == 0)
+        #expect(try pkgIdsMissingFromPkgDB(["com.example.pkgA", "com.example.pkgB"]) == ["com.example.pkgA"])
+    }
 }
