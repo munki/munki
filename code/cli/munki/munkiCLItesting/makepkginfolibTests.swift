@@ -617,6 +617,11 @@ struct catalogOptionTests {
         #expect(options.catalog.count == 1)
         #expect(isValidCatalogName(options.catalog[0]))
     }
+
+    @Test func anEmptyDefaultCatalogPreferenceIsIgnored() {
+        #expect(defaultCatalogName(fromPref: "") == "testing")
+        #expect(defaultCatalogName(fromPref: "production") == "production")
+    }
 }
 
 struct diskImageItemPathTests {
