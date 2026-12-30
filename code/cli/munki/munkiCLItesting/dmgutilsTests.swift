@@ -353,3 +353,11 @@ struct retryingWhileBusyTests {
         #expect(calls == 1)
     }
 }
+
+struct copyFromDmgTests {
+    @Test func havingNoItemsToCopyIsAnError() async throws {
+        // this image can be mounted, so only the missing items can cause the error
+        let dmgPath = try #require(TestingResource.path(for: "hfs_no_eula.dmg"))
+        #expect(await copyFromDmg(dmgPath: dmgPath, itemList: []) != 0)
+    }
+}
