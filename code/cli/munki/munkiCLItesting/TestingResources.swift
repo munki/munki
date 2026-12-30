@@ -23,3 +23,20 @@ class TestingResource {
         return Bundle(for: self).path(forResource: name, ofType: ext)
     }
 }
+
+/// Turns on status updates for MSC and MunkiStatus, but records the progress bar's values
+/// instead of sending them. This is global, so only use it in a test that runs in its own process.
+class ProgressRecorder {
+    /// Each value the bar was given, leaving out repeats. -1 is indeterminate
+    private(set) var percents = [Int]()
+
+    init(startingAt percent: Int) {
+        MunkiStatusInfo.shared.post = { [self] status in
+            if let percent = status["percent"] as? Int, percent != percents.last {
+                percents.append(percent)
+            }
+        }
+        DisplayOptions.munkistatusoutput = true
+        munkiStatusPercent(percent)
+    }
+}

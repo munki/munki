@@ -25,6 +25,18 @@ class MunkiStatusInfo {
 
     var status: PlistDict
 
+    /// Sends the status to MunkiStatus and MSC. Unit tests replace this, so they don't update the real apps
+    var post: (PlistDict) -> Void = { status in
+        let NOTIFICATION_NAME = "com.googlecode.munki.managedsoftwareupdate.statusUpdate"
+        let dnc = DistributedNotificationCenter.default()
+        dnc.postNotificationName(
+            NSNotification.Name(rawValue: NOTIFICATION_NAME),
+            object: nil,
+            userInfo: status,
+            options: [.deliverImmediately, .postToAllSessions]
+        )
+    }
+
     private init() {
         status = [
             "message": "",
@@ -57,14 +69,7 @@ func munkiStatusLaunch() {
 
 /// Post a status notification
 func postStatusNotification() {
-    let NOTIFICATION_NAME = "com.googlecode.munki.managedsoftwareupdate.statusUpdate"
-    let dnc = DistributedNotificationCenter.default()
-    dnc.postNotificationName(
-        NSNotification.Name(rawValue: NOTIFICATION_NAME),
-        object: nil,
-        userInfo: MunkiStatusInfo.shared.status,
-        options: [.deliverImmediately, .postToAllSessions]
-    )
+    MunkiStatusInfo.shared.post(MunkiStatusInfo.shared.status)
 }
 
 /// Sets the status message.
@@ -79,16 +84,17 @@ func munkiStatusDetail(_ text: String) {
     postStatusNotification()
 }
 
+/// Sets the progress indicator to 0-100 percent done.
+/// If you pass a negative number, the progress indicator
+/// is shown as an indeterminate indicator.
+/// The last value sent stays on screen, so send -1 when the work it measured ends.
 func munkiStatusPercent(_ percentage: Int) {
     MunkiStatusInfo.shared.status["percent"] = percentage
     postStatusNotification()
 }
 
-/// Sets the progress indicator to 0-100 percent done.
-/// If you pass a negative number, the progress indicator
-/// is shown as an indeterminate indicator.
+/// Tells MunkiStatus/MSC to hide the stop button.
 func munkiStatusHideStopButton() {
-    // Tells MunkiStatus/MSC to hide the stop button.
     MunkiStatusInfo.shared.status["stop_button_visible"] = false
     postStatusNotification()
 }

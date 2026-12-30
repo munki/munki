@@ -472,3 +472,17 @@ struct listFilesRecursivelyTests {
         }
     }
 }
+
+struct pathIsExecutableFileTests {
+    @Test(arguments: [(0o755, true), (0o750, true), (0o744, true), (0o700, true), (0o644, false)])
+    func checksIfCurrentUserCanExecute(mode: Int, expected: Bool) {
+        let path = NSTemporaryDirectory() + "exec-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(createExecutableFile(atPath: path, withStringContents: "", posixPermissions: mode))
+        #expect(pathIsExecutableFile(path) == expected)
+    }
+
+    @Test func directoryIsNotAnExecutableFile() {
+        #expect(!pathIsExecutableFile("/usr"))
+    }
+}

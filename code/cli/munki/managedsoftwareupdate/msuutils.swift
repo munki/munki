@@ -92,6 +92,8 @@ func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) 
         return result.exitcode
     } catch ExternalScriptError.notFound {
         // not required, so pass
+    } catch let ProcessError.error(description) {
+        display.warning(description)
     } catch {
         display.warning("Unexpected error when attempting to run \(scriptPath): \(error.localizedDescription)")
     }
@@ -102,9 +104,6 @@ func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) 
 func runPreOrPostScript(name: String, runType: String) async -> Int {
     // check the same directory where managedsoftwareupdate lives
     let scriptPath = currentExecutableDir(appendingPathComponent: name)
-    if !pathIsExecutableFile(scriptPath) {
-        return 0
-    }
     return await runMunkiDirScript(scriptPath, taskName: name, runType: runType)
 }
 

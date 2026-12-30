@@ -66,10 +66,10 @@ struct MunkiImportOptions: ParsableArguments {
         }
 
         // make sure subdirectory does not start with a slash
-        if var subdirectory,
+        if let subdirectory,
            subdirectory.hasPrefix("/")
         {
-            self.subdirectory = String(subdirectory.removeFirst())
+            self.subdirectory = String(subdirectory.dropFirst())
         }
 
         // Validate iconPath if set

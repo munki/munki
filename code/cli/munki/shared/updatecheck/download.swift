@@ -181,7 +181,8 @@ func downloadInstallerItem(
             message: downloadMessage,
             resume: true,
             expectedHash: expectedHash,
-            verify: true
+            verify: true,
+            showProgress: true
         )
     } else {
         // use alternatePkgURL
@@ -191,7 +192,8 @@ func downloadInstallerItem(
             message: downloadMessage,
             resume: true,
             expectedHash: expectedHash,
-            verify: true
+            verify: true,
+            showProgress: true
         )
     }
 }
