@@ -42,7 +42,8 @@ func displayBytesReceived(_ bytes: Int) {
 
 /// Displays percent-done info, both at the command-line, and via MunkiStatus
 /// Not displayed at the command-line if verbose is 0 (-q/--quiet)
-func displayPercentDone(current: Int, maximum: Int) {
+/// Set updateStatusApps to false to display it only at the command-line
+func displayPercentDone(current: Int, maximum: Int, updateStatusApps: Bool = true) {
     var percentDone = 0
     if current >= maximum {
         percentDone = 100
@@ -50,7 +51,7 @@ func displayPercentDone(current: Int, maximum: Int) {
         percentDone = Int(Double(current) / Double(maximum) * 100)
     }
 
-    if DisplayOptions.munkistatusoutput {
+    if updateStatusApps, DisplayOptions.munkistatusoutput {
         munkiStatusPercent(percentDone)
     }
 

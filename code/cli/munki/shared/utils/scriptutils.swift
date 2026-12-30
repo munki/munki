@@ -75,7 +75,6 @@ class ScriptRunner: AsyncProcessRunner {
 }
 
 /// Logs that a script is about to run and, if needed, sets an indeterminate progress bar.
-/// Call `endScript()` when done.
 private func beginScript(itemName: String, scriptName: String, suppressError: Bool) {
     if suppressError {
         display.detail("Running \(scriptName) for \(itemName)")
@@ -85,14 +84,6 @@ private func beginScript(itemName: String, scriptName: String, suppressError: Bo
     if DisplayOptions.munkistatusoutput {
         // set indeterminate progress bar
         munkiStatusPercent(-1)
-    }
-}
-
-/// Clears the indeterminate progress bar set by `beginScript`
-private func endScript() {
-    if DisplayOptions.munkistatusoutput {
-        // clear indeterminate progress bar
-        munkiStatusPercent(0)
     }
 }
 
@@ -113,7 +104,6 @@ private func displayScriptOutput(_ label: String, _ text: String) {
 /// Runs a script, Returns return code.
 func runScript(_ path: String, itemName: String, scriptName: String, suppressError: Bool = false) async -> Int {
     beginScript(itemName: itemName, scriptName: scriptName, suppressError: suppressError)
-    defer { endScript() }
 
     let proc = ScriptRunner(path)
     await proc.run()
@@ -133,7 +123,6 @@ func runScript(_ path: String, itemName: String, scriptName: String, suppressErr
 /// Runs a script, Returns CLIResults.
 func runScriptAndReturnResults(_ path: String, itemName: String, scriptName: String, suppressError: Bool = false, timeout: Int = 60) async -> CLIResults {
     beginScript(itemName: itemName, scriptName: scriptName, suppressError: suppressError)
-    defer { endScript() }
 
     do {
         return try await runCliAsync(path, timeout: timeout)

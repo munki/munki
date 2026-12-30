@@ -189,3 +189,59 @@ struct interruptedDownloadTests {
         #expect(pathExists(path + ".download"))
     }
 }
+
+/// The progress bar's value is global, so each of these runs in its own process
+struct downloadProgressTests {
+    /// Downloads a file with the progress bar at 42, and returns the bar's values
+    private static func percentsForDownload(showProgress: Bool, dropped: Bool = false) throws -> [Int] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("Test.pkg").path
+        let content = Data(count: 200_000)
+        let server = try DroppingServer(content: content, firstResponseLimit: dropped ? 50000 : content.count)
+        let recorder = ProgressRecorder(startingAt: 42)
+        if dropped {
+            // getURL doesn't retry
+            #expect(throws: FetchError.self) {
+                try getURL(server.url, destinationPath: path, showProgress: showProgress)
+            }
+        } else {
+            // the function package downloads use, so this fails if showProgress isn't passed along
+            _ = try fetchMunkiResourceByURL(server.url, destinationPath: path, showProgress: showProgress)
+        }
+        return recorder.percents
+    }
+
+    @Test func showsAPercentageAndThenIsIndeterminate() async {
+        await #expect(processExitsWith: .success) {
+            let percents = try downloadProgressTests.percentsForDownload(showProgress: true)
+            #expect(percents.suffix(2) == [100, -1])
+        }
+    }
+
+    @Test func isIndeterminateAfterAFailedDownload() async {
+        await #expect(processExitsWith: .success) {
+            let percents = try downloadProgressTests.percentsForDownload(showProgress: true, dropped: true)
+            #expect(percents.last == -1)
+        }
+    }
+
+    @Test func isLeftAloneByOtherDownloads() async {
+        await #expect(processExitsWith: .success) {
+            let percents = try downloadProgressTests.percentsForDownload(showProgress: false)
+            #expect(percents == [42])
+            let otherPercents = try downloadProgressTests.percentsForDownload(showProgress: false, dropped: true)
+            #expect(otherPercents == [42])
+        }
+    }
+
+    @Test func percentDoneCanSkipTheStatusApps() async {
+        await #expect(processExitsWith: .success) {
+            let recorder = ProgressRecorder(startingAt: -1)
+            displayPercentDone(current: 1, maximum: 4)
+            displayPercentDone(current: 3, maximum: 4, updateStatusApps: false)
+            #expect(recorder.percents == [-1, 25])
+        }
+    }
+}
