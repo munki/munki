@@ -838,6 +838,9 @@ func removePackages(
         removeFilesystemItems(
             pathsToRemove: pathsToRemove, forceDeleteBundles: forceDeleteBundles
         )
+    }
+    // remove receipts even if there were no files to remove (all shared with other packages, or an empty payload)
+    if !listFiles {
         if !noRemoveReceipts {
             removeReceiptData(pkgKeys: pkgKeys, updateApplePkgDB: !noUpdateApplePkgDB)
         }
