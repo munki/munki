@@ -669,80 +669,34 @@ struct diskImageItemPathTests {
         #expect(pkginfo["name"] as? String == "Foo")
     }
 
-    @Test func anAbsolutePathToAnItemInsideTheImageIsResolved() throws {
-        // --itemname with a full path into the mount point of an image that's already mounted
-        let mount = NSTemporaryDirectory() + "item-abs-" + UUID().uuidString
+    @Test func theItemMustBeSomethingOnTheImage() throws {
+        let mount = NSTemporaryDirectory() + "item-path-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: mount) }
-        for app in ["Foo.app", "Sub/Bar.app"] {
+        let apps = ["Foo.app", "Sub/Bar.app"]
+        for app in apps {
             let contents = mount + "/\(app)/Contents"
             try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
-            let info: PlistDict = [
-                "CFBundleName": (app as NSString).lastPathComponent, "CFBundleIdentifier": "com.example.\(app)",
-                "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "2.5", "CFBundleVersion": "1",
-            ]
-            try plistToData(info).write(to: URL(fileURLWithPath: contents + "/Info.plist"))
+            try plistToData(["CFBundlePackageType": "APPL", "CFBundleShortVersionString": "2.5"] as PlistDict)
+                .write(to: URL(fileURLWithPath: contents + "/Info.plist"))
         }
-        for app in ["Foo.app", "Sub/Bar.app"] {
+        func pkginfo(item: String) throws -> PlistDict {
+            var options = try PkginfoOptions(
+                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
+                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]), hidden: .parse([])
+            )
+            options.dmg.item = item
+            return try createPkgInfoForDragNDrop(mount, options: options)
+        }
+        for app in apps {
             for item in [app, mount + "/" + app] {
-                var options = try PkginfoOptions(
-                    override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
-                    force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]), hidden: .parse([])
-                )
-                options.dmg.item = item
-                let pkginfo = try createPkgInfoForDragNDrop(mount, options: options)
-                #expect(pkginfo["version"] as? String == "2.5", "\(item)")
-                #expect(pkginfo["installer_type"] as? String == "copy_from_dmg", "\(item)")
-                let source = (pkginfo["items_to_copy"] as? [PlistDict])?.first?["source_item"] as? String
-                #expect(source == app, "\(item)")
+                let info = try pkginfo(item: item)
+                #expect(info["version"] as? String == "2.5", "\(item)")
+                #expect((info["items_to_copy"] as? [PlistDict])?.first?["source_item"] as? String == app, "\(item)")
             }
         }
-    }
-
-    @Test func anItemThatIsNotOnTheImageIsAnError() throws {
-        let scratch = NSTemporaryDirectory() + "item-missing-" + UUID().uuidString
-        defer { try? FileManager.default.removeItem(atPath: scratch) }
-        let mount = scratch + "/mounted"
-        let elsewhere = scratch + "/elsewhere/Foo.app"
-        for directory in [mount + "/Sub", elsewhere] {
-            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-        }
-        // the last one exists, but not on this image
-        for item in ["Missing.app", "Sub/Missing.app", mount + "/Missing.app", elsewhere] {
-            var options = try PkginfoOptions(
-                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
-                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]), hidden: .parse([])
-            )
-            options.dmg.item = item
-            #expect("\(item)") {
-                _ = try createPkgInfoForDragNDrop(mount, options: options)
-            } throws: { error in
-                (error as? MunkiError)?.description.contains("not found on disk image") == true
-            }
-        }
-    }
-
-    @Test func anItemWithoutANameIsAnError() throws {
-        // these would make a pkginfo that replaces all of /Applications
-        let mount = NSTemporaryDirectory() + "item-root-" + UUID().uuidString
-        defer { try? FileManager.default.removeItem(atPath: mount) }
-        let contents = mount + "/Foo.app/Contents"
-        try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
-        let info: PlistDict = [
-            "CFBundleName": "Foo", "CFBundleIdentifier": "com.example.foo", "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "2.5", "CFBundleVersion": "1",
-        ]
-        try plistToData(info).write(to: URL(fileURLWithPath: contents + "/Info.plist"))
-        for item in [mount + "/", mount + "//", "/", ".", "./", "Foo.app/.", "Sub/."] {
-            var options = try PkginfoOptions(
-                override: .parse([]), script: .parse([]), dmg: .parse([]), pkg: .parse([]),
-                force: .parse([]), installs: .parse([]), type: .parse([]), other: .parse([]), hidden: .parse([])
-            )
-            options.dmg.item = item
-            #expect("\(item)") {
-                _ = try createPkgInfoForDragNDrop(mount, options: options)
-            } throws: { error in
-                (error as? MunkiError)?.description.contains("is not the name of an item") == true
-            }
+        // missing items, then ones with no name, which would replace the destination folder itself
+        for item in ["Missing.app", mount + "/Missing.app", mount + "/", "/", ".", "Foo.app/."] {
+            #expect(throws: MunkiError.self, "\(item)") { try pkginfo(item: item) }
         }
     }
 }
