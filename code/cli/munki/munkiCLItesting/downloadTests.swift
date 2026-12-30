@@ -161,3 +161,67 @@ struct downloadCacheItemsToKeepTests {
         #expect(downloadCacheItemsToKeep(info) == ["A.pkg"])
     }
 }
+
+struct iconsForItemsTests {
+    @Test func onlyNewAndChangedIconsAreNeeded() throws {
+        let dir = NSTemporaryDirectory() + "icons-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let hash = String(repeating: "a", count: 64)
+        for name in ["Same.png", "Changed.png"] {
+            try Data().write(to: URL(fileURLWithPath: dir + "/" + name))
+            try #require(storeCachedChecksum(toPath: dir + "/" + name, hash: hash) == hash)
+        }
+        let items: [PlistDict] = [
+            ["name": "Same"], ["name": "Changed"], ["name": "New", "display_name": "New App"],
+            ["name": "Shared", "icon_name": "New.png"], ["name": "NotInRepo"],
+        ]
+        let hashes = ["Same.png": hash, "Changed.png": "different", "New.png": "new"]
+        let icons = iconsForItems(items, iconHashes: hashes, iconsDir: dir)
+        #expect(icons.needed == [
+            NeededIcon(name: "Changed.png", itemName: "Changed"), NeededIcon(name: "New.png", itemName: "New App"),
+        ])
+        #expect(icons.all == ["Same.png", "Changed.png", "New.png", "New.png", "NotInRepo.png"])
+        // without icon hashes we can't tell which icons the repo has, so we try them all
+        #expect(iconsForItems(items, iconHashes: [:], iconsDir: dir).needed.count == 4)
+    }
+}
+
+/// The progress bar's value is global, so the last two run in their own processes
+struct iconProgressTests {
+    @Test func aPercentageIsWorthShowingIfEnoughTimeIsLeft() {
+        // too soon to tell
+        #expect(!shouldShowIconProgress(elapsed: 0.4, finished: 1, total: 100))
+        // 2 seconds left, then 1.5
+        #expect(shouldShowIconProgress(elapsed: 0.5, finished: 1, total: 5))
+        #expect(!shouldShowIconProgress(elapsed: 0.5, finished: 1, total: 4))
+    }
+
+    /// "Downloads" 5 icons, the last of which fails, and returns the progress bar's values
+    private static func percentsForIcons(showProgress: Bool) -> [Int] {
+        let icons = ["A", "B", "C", "D", "E"].map { NeededIcon(name: $0, itemName: $0) }
+        let recorder = ProgressRecorder(startingAt: -1)
+        downloadNeededIcons(icons, showProgress: showProgress) { icon in
+            if icon.name == "A" {
+                // so it looks like the other 4 will take 2.4 seconds
+                Thread.sleep(forTimeInterval: 0.6)
+            }
+            if icon.name == "E" {
+                throw FetchError.fileSystem("Failed on purpose")
+            }
+        }
+        return recorder.percents
+    }
+
+    @Test func slowIconsShowAPercentageAndThenAreIndeterminate() async {
+        await #expect(processExitsWith: .success) {
+            #expect(iconProgressTests.percentsForIcons(showProgress: true) == [-1, 20, 40, 60, 80, 100, -1])
+        }
+    }
+
+    @Test func slowIconsStayIndeterminateWithoutIconHashes() async {
+        await #expect(processExitsWith: .success) {
+            #expect(iconProgressTests.percentsForIcons(showProgress: false) == [-1])
+        }
+    }
+}
