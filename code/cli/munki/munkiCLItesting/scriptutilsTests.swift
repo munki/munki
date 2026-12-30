@@ -209,6 +209,9 @@ struct runExternalScriptTests {
         #expect(createExecutableFile(atPath: path, withStringContents: ERROR_SCRIPT_TEXT, posixPermissions: 0o700))
         let result = try await runExternalScript(path, allowInsecure: true)
         #expect(result.exitcode == 1)
+    }
+}
+
 /// The progress bar's value is global, so each of these runs in its own process
 struct scriptProgressTests {
     /// Runs a script as if it followed a finished download, and returns the progress bar's values
