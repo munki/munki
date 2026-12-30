@@ -383,7 +383,7 @@ func processInstall(
         processedItem["version_to_install"] = version
         let installerItemSize = pkginfo["installer_item_size"] as? Int ?? 0
         processedItem["installer_item_size"] = installerItemSize
-        processedItem["installed_size"] = pkginfo["installer_item_size"] as? Int ?? installerItemSize
+        processedItem["installed_size"] = pkginfo["installed_size"] as? Int ?? installerItemSize
         var downloadSeconds = 0.0
         var filename = ""
         if let installerType = pkginfo["installer_type"] as? String,

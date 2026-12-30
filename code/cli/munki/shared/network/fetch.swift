@@ -199,6 +199,8 @@ func runMiddleware(_ request: MunkiMiddlewareRequest) -> MunkiMiddlewareRequest 
 /// server.
 /// If you set resume to true, Gurl will attempt to resume an
 /// interrupted download.
+/// If you set showProgress to true, MunkiStatus and MSC show the percentage
+/// downloaded. It's always displayed at the command-line.
 func getURL(
     _ url: String,
     destinationPath: String,
@@ -206,7 +208,8 @@ func getURL(
     message: String = "",
     onlyIfNewer: Bool = false,
     resume: Bool = false,
-    followRedirects: String = "none"
+    followRedirects: String = "none",
+    showProgress: Bool = false
 ) throws -> [String: String] {
     let tempDownloadPath = destinationPath + ".download"
     if pathExists(tempDownloadPath), !resume {
@@ -268,7 +271,9 @@ func getURL(
             if session.percentComplete != storedPercentComplete {
                 // display percent done if it has changed
                 storedPercentComplete = session.percentComplete
-                displayPercentDone(current: storedPercentComplete, maximum: 100)
+                displayPercentDone(
+                    current: storedPercentComplete, maximum: 100, updateStatusApps: showProgress
+                )
             }
         } else if session.bytesReceived != storedBytesReceived {
             // if we don't have percent done info, log bytes received
@@ -283,6 +288,11 @@ func getURL(
             }
             break
         }
+    }
+
+    if showProgress, DisplayOptions.munkistatusoutput {
+        // done downloading, successfully or not, so back to an indeterminate progress bar
+        munkiStatusPercent(-1)
     }
 
     if let error = session.error {
@@ -373,7 +383,8 @@ func getHTTPfileIfChangedAtomically(
     customHeaders: [String]? = nil,
     message: String = "",
     resume: Bool = false,
-    followRedirects: String = "none"
+    followRedirects: String = "none",
+    showProgress: Bool = false
 ) throws -> Bool {
     var getOnlyIfNewer = false
     if pathExists(destinationPath) {
@@ -424,7 +435,8 @@ func getHTTPfileIfChangedAtomically(
                 message: message,
                 onlyIfNewer: getOnlyIfNewer,
                 resume: resume,
-                followRedirects: followRedirects
+                followRedirects: followRedirects,
+                showProgress: showProgress
             )
             break
         } catch let err as FetchError {
@@ -562,7 +574,8 @@ func getResourceIfChangedAtomically(
     message: String = "",
     resume: Bool = false,
     verify: Bool = false,
-    followRedirects: String? = nil
+    followRedirects: String? = nil,
+    showProgress: Bool = false
 ) throws -> Bool {
     guard let resolvedURL = URL(string: url) else {
         throw FetchError.connection(errorCode: -1, description: "Invalid URL: \(url)")
@@ -607,7 +620,8 @@ func getResourceIfChangedAtomically(
             customHeaders: customHeaders,
             message: message,
             resume: resume,
-            followRedirects: resolvedFollowRedirects
+            followRedirects: resolvedFollowRedirects,
+            showProgress: showProgress
         )
     } else if resolvedURL.scheme == "file" {
         if let sourcePath = resolvedURL.path.removingPercentEncoding {
@@ -661,7 +675,8 @@ func fetchMunkiResourceByURL(
     message: String = "",
     resume: Bool = false,
     expectedHash: String? = nil,
-    verify: Bool = false
+    verify: Bool = false,
+    showProgress: Bool = false
 ) throws -> Bool {
     DisplayAndLog.main.debug2("Fetching URL: \(url)")
     let customHeaders = pref(ADDITIONAL_HTTP_HEADERS_KEY) as? [String]
@@ -672,7 +687,8 @@ func fetchMunkiResourceByURL(
         expectedHash: expectedHash,
         message: message,
         resume: resume,
-        verify: verify
+        verify: verify,
+        showProgress: showProgress
     )
 }
 
@@ -692,7 +708,8 @@ func fetchMunkiResource(
     message: String = "",
     resume: Bool = false,
     expectedHash: String? = nil,
-    verify: Bool = false
+    verify: Bool = false,
+    showProgress: Bool = false
 ) throws -> Bool {
     guard let url = munkiRepoURL(kind.rawValue, resource: name) else {
         throw FetchError.connection(
@@ -706,7 +723,8 @@ func fetchMunkiResource(
         message: message,
         resume: resume,
         expectedHash: expectedHash,
-        verify: verify
+        verify: verify,
+        showProgress: showProgress
     )
 }
 
