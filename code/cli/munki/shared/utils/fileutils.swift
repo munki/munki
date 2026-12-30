@@ -78,14 +78,7 @@ func pathIsExecutableFile(_ path: String) -> Bool {
     if pathIsDirectory(path) {
         return false
     }
-    do {
-        let attributes = try FileManager.default.attributesOfItem(atPath: path)
-        let mode = attributes[.posixPermissions] as? Int ?? 0
-        return Int32(mode) & X_OK != 0
-    } catch {
-        // fall through
-    }
-    return false
+    return FileManager.default.isExecutableFile(atPath: path)
 }
 
 /// Returns true if path is a bundle-style directory.

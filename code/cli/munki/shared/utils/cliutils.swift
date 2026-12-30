@@ -520,7 +520,7 @@ class AsyncProcessRunner {
             } catch {
                 // task didn't start
                 results.failureDetail.append("ERROR running \(task.executableURL?.path ?? "")")
-                results.failureDetail.append(error.localizedDescription)
+                results.failureDetail.append(": \(error.localizedDescription)")
                 results.exitcode = -1
                 status.phase = .ended
                 delegate?.processUpdated()

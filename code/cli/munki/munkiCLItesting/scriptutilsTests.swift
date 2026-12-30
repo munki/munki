@@ -189,6 +189,26 @@ struct scriptProblemTests {
     }
 }
 
+struct runExternalScriptTests {
+    @Test(arguments: ["#!/no/such/interpreter\n", "exit 0\n"])
+    func scriptThatCannotBeLaunchedThrowsWithReason(text: String) async throws {
+        let path = NSTemporaryDirectory() + "external-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(createExecutableFile(atPath: path, withStringContents: text, posixPermissions: 0o700))
+        do {
+            let result = try await runExternalScript(path, allowInsecure: true)
+            Issue.record("expected an error, got exit code \(result.exitcode)")
+        } catch let ProcessError.error(description) {
+            #expect(description.hasPrefix("ERROR running \(path): "))
+        }
+    }
+
+    @Test func nonZeroExitCodeIsReturned() async throws {
+        let path = NSTemporaryDirectory() + "external-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        #expect(createExecutableFile(atPath: path, withStringContents: ERROR_SCRIPT_TEXT, posixPermissions: 0o700))
+        let result = try await runExternalScript(path, allowInsecure: true)
+        #expect(result.exitcode == 1)
 /// The progress bar's value is global, so each of these runs in its own process
 struct scriptProgressTests {
     /// Runs a script as if it followed a finished download, and returns the progress bar's values
