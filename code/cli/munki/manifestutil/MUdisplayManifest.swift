@@ -90,6 +90,28 @@ func expandIncludedManifests(repo: Repo, manifest: PlistDict, ancestors: [String
     return expandedManifest
 }
 
+/// Prints a manifest, optionally expanding included manifests, either as XML or in our own format.
+/// Throws ExitCode.failure (after reporting the problem) if the manifest can't be displayed.
+func displayManifest(repo: Repo, name: String, expand: Bool, xml: Bool) async throws {
+    guard var manifest = await getManifest(repo: repo, name: name) else {
+        printStderr("Manifest data was malformed or not found.")
+        throw ExitCode.failure
+    }
+    if expand {
+        manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [name])
+    }
+    if xml {
+        do {
+            try print(plistToString(manifest))
+        } catch {
+            printStderr("Could not convert manifest to XML: \(error.localizedDescription)")
+            throw ExitCode.failure
+        }
+    } else {
+        printPlist(manifest)
+    }
+}
+
 /// Prints contents of a given manifest
 extension ManifestUtil {
     struct DisplayManifest: AsyncParsableCommand {
@@ -113,19 +135,7 @@ extension ManifestUtil {
 
         func run() async throws {
             let repo = try sharedRepo()
-            if var manifest = await getManifest(repo: repo, name: manifestName) {
-                if expand {
-                    manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [manifestName])
-                }
-                if xml {
-                    print((try? plistToString(manifest)) ?? "")
-                } else {
-                    printPlist(manifest)
-                }
-            } else {
-                printStderr("Manifest data was malformed or not found.")
-                throw ExitCode.failure
-            }
+            try await displayManifest(repo: repo, name: manifestName, expand: expand, xml: xml)
         }
     }
 }
@@ -149,17 +159,7 @@ extension ManifestUtil {
 
         func run() async throws {
             let repo = try sharedRepo()
-            if var manifest = await getManifest(repo: repo, name: manifestName) {
-                manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [manifestName])
-                if xml {
-                    print((try? plistToString(manifest)) ?? "")
-                } else {
-                    printPlist(manifest)
-                }
-            } else {
-                printStderr("Manifest data was malformed or not found.")
-                throw ExitCode.failure
-            }
+            try await displayManifest(repo: repo, name: manifestName, expand: true, xml: xml)
         }
     }
 }
