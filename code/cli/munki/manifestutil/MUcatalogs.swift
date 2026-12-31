@@ -39,11 +39,11 @@ extension ManifestUtil {
         )
 
         func run() async throws {
-            if let repo = try? connectToRepo(),
-               let catalogNames = await getCatalogNames(repo: repo)
-            {
-                print(catalogNames.joined(separator: "\n"))
+            let repo = try sharedRepo()
+            guard let catalogNames = await getCatalogNames(repo: repo) else {
+                throw ExitCode.failure
             }
+            print(catalogNames.joined(separator: "\n"))
         }
     }
 }
@@ -97,14 +97,15 @@ extension ManifestUtil {
         }
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo, let availableCatalogs = await getCatalogNames(repo: repo) else {
-                return
+            let repo = try sharedRepo()
+            guard let availableCatalogs = await getCatalogNames(repo: repo) else {
+                throw ExitCode.failure
             }
 
             for catalogName in catalogNames {
                 if !availableCatalogs.contains(catalogName) {
                     printStderr("Catalog '\(catalogName)' does not exist.")
-                    throw ExitCode(-1)
+                    throw ExitCode.failure
                 }
             }
             let installerItemNames = await getInstallerItemNames(repo: repo, catalogs: catalogNames)

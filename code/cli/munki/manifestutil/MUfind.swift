@@ -21,9 +21,11 @@ import ArgumentParser
 import Foundation
 
 /// find text in manifests, optionally limiting the search to a single section
-func findTextInManifests(repo: Repo, findText: String, section: String = "") async {
+func findTextInManifests(repo: Repo, findText: String, section: String = "") async -> Bool {
     var count = 0
-    let manifestNames = await getManifestNames(repo: repo) ?? []
+    guard let manifestNames = await getManifestNames(repo: repo) else {
+        return false
+    }
     for name in manifestNames {
         guard let manifest = await getManifest(repo: repo, name: name) else {
             continue
@@ -56,6 +58,7 @@ func findTextInManifests(repo: Repo, findText: String, section: String = "") asy
         }
     }
     print("\(count) matches found.")
+    return true
 }
 
 /// Finds text in manifests
@@ -74,8 +77,10 @@ extension ManifestUtil {
         var findText: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            await findTextInManifests(repo: repo, findText: findText, section: section)
+            let repo = try sharedRepo()
+            if await !findTextInManifests(repo: repo, findText: findText, section: section) {
+                throw ExitCode.failure
+            }
         }
     }
 }

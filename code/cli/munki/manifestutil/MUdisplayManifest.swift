@@ -112,7 +112,7 @@ extension ManifestUtil {
         var manifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
+            let repo = try sharedRepo()
             if var manifest = await getManifest(repo: repo, name: manifestName) {
                 if expand {
                     manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [manifestName])
@@ -124,6 +124,7 @@ extension ManifestUtil {
                 }
             } else {
                 printStderr("Manifest data was malformed or not found.")
+                throw ExitCode.failure
             }
         }
     }
@@ -147,7 +148,7 @@ extension ManifestUtil {
         var manifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
+            let repo = try sharedRepo()
             if var manifest = await getManifest(repo: repo, name: manifestName) {
                 manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [manifestName])
                 if xml {
@@ -157,6 +158,7 @@ extension ManifestUtil {
                 }
             } else {
                 printStderr("Manifest data was malformed or not found.")
+                throw ExitCode.failure
             }
         }
     }

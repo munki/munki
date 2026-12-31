@@ -318,6 +318,10 @@ extension ManifestUtil {
                         await TabCompleter.shared.cache(manifestsOnly: true)
                     }
                 } catch {
+                    // an ExitCode just signals failure; the command already reported why
+                    if error is ExitCode {
+                        continue
+                    }
                     print(subcommand.fullMessage(for: error))
                 }
             }

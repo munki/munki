@@ -198,8 +198,10 @@ extension ManifestUtil {
         var pkgName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await addPkg(repo: repo, manifestName: manifest, pkgName: pkgName, section: section)
+            let repo = try sharedRepo()
+            if await !addPkg(repo: repo, manifestName: manifest, pkgName: pkgName, section: section) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -226,8 +228,10 @@ extension ManifestUtil {
         var pkgName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await removeManifestItem(repo: repo, manifestName: manifest, section: section, item: pkgName)
+            let repo = try sharedRepo()
+            if await !removeManifestItem(repo: repo, manifestName: manifest, section: section, item: pkgName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -250,8 +254,10 @@ extension ManifestUtil {
         var pkgName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await moveInstallToUninstall(repo: repo, manifestName: manifest, item: pkgName)
+            let repo = try sharedRepo()
+            if await !moveInstallToUninstall(repo: repo, manifestName: manifest, item: pkgName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -274,8 +280,10 @@ extension ManifestUtil {
         var catalogName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await addCatalog(repo: repo, manifestName: manifest, catalogName: catalogName)
+            let repo = try sharedRepo()
+            if await !addCatalog(repo: repo, manifestName: manifest, catalogName: catalogName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -298,8 +306,10 @@ extension ManifestUtil {
         var catalogName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await removeManifestItem(repo: repo, manifestName: manifest, section: "catalogs", item: catalogName)
+            let repo = try sharedRepo()
+            if await !removeManifestItem(repo: repo, manifestName: manifest, section: "catalogs", item: catalogName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -322,8 +332,10 @@ extension ManifestUtil {
         var includedManifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await addIncludedManifest(repo: repo, manifestName: manifest, includedManifestName: includedManifestName)
+            let repo = try sharedRepo()
+            if await !addIncludedManifest(repo: repo, manifestName: manifest, includedManifestName: includedManifestName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -346,8 +358,10 @@ extension ManifestUtil {
         var includedManifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await removeManifestItem(repo: repo, manifestName: manifest, section: "included_manifests", item: includedManifestName)
+            let repo = try sharedRepo()
+            if await !removeManifestItem(repo: repo, manifestName: manifest, section: "included_manifests", item: includedManifestName) {
+                throw ExitCode.failure
+            }
         }
     }
 }

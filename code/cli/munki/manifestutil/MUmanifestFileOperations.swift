@@ -128,8 +128,10 @@ extension ManifestUtil {
         var manifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await newManifest(repo: repo, name: manifestName)
+            let repo = try sharedRepo()
+            if await !newManifest(repo: repo, name: manifestName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -154,12 +156,14 @@ extension ManifestUtil {
         var destinationName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await copyOrRenameManifest(
+            let repo = try sharedRepo()
+            if await !copyOrRenameManifest(
                 repo: repo,
                 sourceName: sourceName,
                 destinationName: destinationName
-            )
+            ) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -184,13 +188,15 @@ extension ManifestUtil {
         var destinationName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await copyOrRenameManifest(
+            let repo = try sharedRepo()
+            if await !copyOrRenameManifest(
                 repo: repo,
                 sourceName: sourceName,
                 destinationName: destinationName,
                 deleteSource: true
-            )
+            ) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -209,8 +215,10 @@ extension ManifestUtil {
         var manifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await deleteManifest(repo: repo, name: manifestName)
+            let repo = try sharedRepo()
+            if await !deleteManifest(repo: repo, name: manifestName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
