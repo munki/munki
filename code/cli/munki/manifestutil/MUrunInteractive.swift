@@ -291,7 +291,13 @@ extension ManifestUtil {
                     return
                 }
 
-                var args = tokenize(commandLine)
+                var args: [String]
+                do {
+                    args = try tokenizeStrict(commandLine)
+                } catch {
+                    print("\(error)")
+                    continue
+                }
                 if args.isEmpty {
                     continue
                 }
