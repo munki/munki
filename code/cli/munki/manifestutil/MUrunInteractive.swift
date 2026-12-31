@@ -285,7 +285,11 @@ extension ManifestUtil {
 
             // loop forever until the user signals they want to quit
             while true {
-                let commandLine = getInput(prompt: "> ") ?? ""
+                guard let commandLine = getInput(prompt: "> ") else {
+                    // end of input (Ctrl-D, closed pipe, dropped ssh session); quit
+                    print()
+                    return
+                }
 
                 var args = tokenize(commandLine)
                 if args.isEmpty {
