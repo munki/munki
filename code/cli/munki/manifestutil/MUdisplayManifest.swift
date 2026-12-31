@@ -21,6 +21,9 @@ import ArgumentParser
 import Foundation
 
 func getManifest(repo: Repo, name: String) async -> PlistDict? {
+    if !isValidManifestName(name) {
+        return nil
+    }
     do {
         let data = try await repo.get("manifests/\(name)")
         return try readPlist(fromData: data) as? PlistDict
