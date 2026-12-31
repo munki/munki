@@ -85,15 +85,21 @@ func copyInstallerItemToRepo(_ repo: Repo, itempath: String, version: String, su
     }
 }
 
+/// Returns the configured pkginfo file extension, with a leading "." (or empty if none is configured)
+func pkginfoFileExtension() -> String {
+    var pkginfoExt = adminPref("pkginfo_extension") as? String ?? ""
+    if !pkginfoExt.isEmpty, !pkginfoExt.hasPrefix(".") {
+        pkginfoExt = "." + pkginfoExt
+    }
+    return pkginfoExt
+}
+
 /// Saves pkginfo to <munki_repo>/pkgsinfo/subdirectory
 /// Can throw PlistError.writeError, RepoError, or RepoCopyError
 func copyPkgInfoToRepo(_ repo: Repo, pkginfo: PlistDict, subdirectory: String = "") async throws -> String {
     let pkginfoData = try plistToData(pkginfo)
     let destinationPath = ("pkgsinfo" as NSString).appendingPathComponent(subdirectory)
-    var pkginfoExt = adminPref("pkginfo_extension") as? String ?? ""
-    if !pkginfoExt.isEmpty, !pkginfoExt.hasPrefix(".") {
-        pkginfoExt = "." + pkginfoExt
-    }
+    let pkginfoExt = pkginfoFileExtension()
     var arch = getSingleArch(pkginfo)
     if !arch.isEmpty {
         arch = "-" + arch
@@ -642,8 +648,8 @@ func editPkgInfoInExternalEditor(_ pkginfo: PlistDict) -> PlistDict {
         }
         let name = pkginfo["name"] as? String ?? "pkginfo"
         let version = pkginfo["version"] as? String ?? ""
-        let ext = adminPref("pkginfo_extension") as? String ?? ""
-        let filename = "\(name)-\(version)\(ext)"
+        // (a '/' in the name would make the temp file path point into a nonexistent directory)
+        let filename = "\(name)-\(version)\(pkginfoFileExtension())".replacingOccurrences(of: "/", with: "_")
         let filePath = (tempDir as NSString).appendingPathComponent(filename)
         do {
             try writePlist(pkginfo, toFile: filePath)
