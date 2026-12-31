@@ -97,3 +97,15 @@ func tokenizeStrict(_ input: String) throws -> [String] {
     }
     return tokens
 }
+
+/// Tokenizes the part of a line that's before the cursor, for tab completion.
+/// Returns the completed tokens, plus the index of the token being completed
+/// (which equals `tokens.count` if that token is new or still being typed inside an open quote,
+/// and `tokens.count - 1` if the cursor is at the end of an already-complete token).
+func tokenizeForCompletion(_ input: String) -> (tokens: [String], editIndex: Int) {
+    let (tokens, incomplete) = parseTokens(input)
+    if incomplete || input.isEmpty || input.last == " " || input.last == "\t" {
+        return (tokens, tokens.count)
+    }
+    return (tokens, tokens.count - 1)
+}
