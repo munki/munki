@@ -594,8 +594,9 @@ func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict,
     return [String]()
 }
 
-/// Prompts the user for a subdirectory for the pkg and pkginfo
-func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> String {
+/// Prompts the user for a subdirectory for the pkg and pkginfo.
+/// Returns nil if input ends (EOF) before the user has chosen one.
+func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> String? {
     var existingSubdirs: Set<String> = []
     let pkgsinfoList = await (try? repo.list("pkgsinfo")) ?? [String]()
     for item in pkgsinfoList {
@@ -603,17 +604,20 @@ func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> Strin
     }
 
     while true {
-        if let selectedDir = getInput(prompt: "Upload item to subdirectory: ", defaultText: subdirectory) {
-            if existingSubdirs.contains(selectedDir) {
-                return selectedDir
-            } else {
-                print("pkgsinfo/\(selectedDir) does not exist or is empty. Use this directory? [y/N] ", terminator: "")
-                if let answer = readLine(),
-                   answer.lowercased().hasPrefix("y")
-                {
-                    return selectedDir
-                }
-            }
+        guard let selectedDir = getInput(prompt: "Upload item to subdirectory: ", defaultText: subdirectory) else {
+            // end of input
+            return nil
+        }
+        if existingSubdirs.contains(selectedDir) {
+            return selectedDir
+        }
+        print("pkgsinfo/\(selectedDir) does not exist or is empty. Use this directory? [y/N] ", terminator: "")
+        guard let answer = readLine() else {
+            // end of input
+            return nil
+        }
+        if answer.lowercased().hasPrefix("y") {
+            return selectedDir
         }
     }
 }

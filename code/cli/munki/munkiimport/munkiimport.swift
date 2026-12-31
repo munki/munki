@@ -350,7 +350,13 @@ struct MunkiImport: AsyncParsableCommand {
                     munkiImportOptions.subdirectory = String(installerItemDirPath.dropFirst(repoPkgsDir.count))
                 }
             }
-            munkiImportOptions.subdirectory = await promptForSubdirectory(repo, munkiImportOptions.subdirectory)
+            guard let selectedSubdirectory = await promptForSubdirectory(repo, munkiImportOptions.subdirectory) else {
+                // input ended before we got an answer; don't import without one
+                print()
+                printStderr("No subdirectory selected. Nothing was imported.")
+                throw ExitCode(1)
+            }
+            munkiImportOptions.subdirectory = selectedSubdirectory
         }
         // if we have an icon, upload it
         if let iconPath = munkiImportOptions.iconPath,
