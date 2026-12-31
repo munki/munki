@@ -53,16 +53,35 @@ func copyOrRenameManifest(repo: Repo, sourceName: String, destinationName: Strin
             return false
         }
     }
+    // On a case-insensitive file system, "test" and "TEST" are the same file, so
+    // writing the destination and then deleting the source would delete the manifest.
+    let caseOnlyRename = deleteSource
+        && sourceName != destinationName
+        && sourceName.lowercased() == destinationName.lowercased()
+    var tempName: String?
     do {
         let data = try await repo.get("manifests/\(sourceName)")
+        if caseOnlyRename {
+            // go through a temporary name so that this works regardless of
+            // whether the file system is case-sensitive
+            let name = "\(destinationName).renaming-\(UUID().uuidString)"
+            tempName = name
+            try await repo.put("manifests/\(name)", content: data)
+            try await repo.delete("manifests/\(sourceName)")
+            try await repo.put("manifests/\(destinationName)", content: data)
+            try await repo.delete("manifests/\(name)")
+            tempName = nil
+            return true
+        }
         try await repo.put("manifests/\(destinationName)", content: data)
-        // TODO: on a case-insensitive file system this can end up deleting the file
-        // (If you rename "test" to "TEST", then delete "test" you actually delete "TEST")
         if deleteSource {
             try await repo.delete("manifests/\(sourceName)")
         }
         return true
     } catch {
+        if let tempName {
+            printStderr("A copy of the manifest may remain as '\(tempName)'")
+        }
         printStderr("Renaming \(sourceName) to \(destinationName) failed: \(error.localizedDescription)")
         return false
     }
