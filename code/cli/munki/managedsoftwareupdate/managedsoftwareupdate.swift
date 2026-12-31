@@ -257,8 +257,10 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
     /// Tries to run a Munki preflight. If it exists and exits non-zero
     /// abort execution of the managedsoftwareupdate run
     private func runPreflight() async throws {
-        let result = await runPreOrPostScript(name: "preflight", runType: runtype)
-        if result == 0 {
+        let outcome = await runPreOrPostScript(name: "preflight", runType: runtype)
+        // only a preflight that ran and exited non-zero aborts the run. One that
+        // didn't run, or that timed out, doesn't stop us.
+        guard case let .exited(result) = outcome, result != 0 else {
             // Force a prefs refresh, in case preflight modified the prefs file.
             reloadPrefs()
             return

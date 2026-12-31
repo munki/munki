@@ -55,16 +55,26 @@ func initMunkiDirs() -> Bool {
     return success
 }
 
+/// What happened when we tried to run one of our external scripts
+enum ScriptOutcome: Equatable {
+    /// the script ran to completion and exited with this status
+    case exited(Int)
+    /// the script wasn't run (it doesn't exist, has unsafe permissions, couldn't be launched, ...)
+    case didNotRun
+    /// the script ran for longer than MSU_SCRIPT_TIMEOUT_SECS and was terminated
+    case timedOut
+}
+
 /// Run an external script. Do not run if the permissions on the external
 /// script file are weaker than the current executable.
-func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) async -> Int {
+func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) async -> ScriptOutcome {
     if !pathExists(scriptPath) {
-        return 0
+        return .didNotRun
     }
     display.minorStatus("Performing \(taskName) tasks...")
     do {
         let result = try await runExternalScript(
-            scriptPath, arguments: [runType]
+            scriptPath, arguments: [runType], timeout: MSU_SCRIPT_TIMEOUT_SECS
         )
         if result.exitcode != 0 {
             display.info("\(scriptPath) return code: \(result.exitcode)")
@@ -89,19 +99,23 @@ func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) 
                 display.info("    \(line)")
             }
         }
-        return result.exitcode
+        return .exited(result.exitcode)
     } catch ExternalScriptError.notFound {
         // not required, so pass
+    } catch ProcessError.timeout {
+        // don't let a hung script stop us from doing our job
+        display.warning("\(scriptPath) did not finish within \(MSU_SCRIPT_TIMEOUT_SECS) seconds and was terminated. Continuing.")
+        return .timedOut
     } catch let ProcessError.error(description) {
         display.warning(description)
     } catch {
         display.warning("Unexpected error when attempting to run \(scriptPath): \(error.localizedDescription)")
     }
-    return 0
+    return .didNotRun
 }
 
 /// Helper to specifically run Munki preflight or postflight scripts
-func runPreOrPostScript(name: String, runType: String) async -> Int {
+func runPreOrPostScript(name: String, runType: String) async -> ScriptOutcome {
     // check the same directory where managedsoftwareupdate lives
     let scriptPath = currentExecutableDir(appendingPathComponent: name)
     return await runMunkiDirScript(scriptPath, taskName: name, runType: runType)
@@ -120,8 +134,9 @@ func doCleanupTasks(runType: String) async {
         for itemName in dirContents {
             let fullPath = (cleanupdir as NSString).appendingPathComponent(itemName)
             if pathIsExecutableFile(fullPath) {
-                let result = await runMunkiDirScript(fullPath, taskName: "cleanup", runType: runType)
-                if result == 0 {
+                let outcome = await runMunkiDirScript(fullPath, taskName: "cleanup", runType: runType)
+                // only remove scripts that actually ran and succeeded
+                if outcome == .exited(0) {
                     try? FileManager.default.removeItem(atPath: fullPath)
                 }
             }
