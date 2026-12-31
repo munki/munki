@@ -396,31 +396,36 @@ func convertAndInstallIcon(_ repo: Repo, name: String, iconPath: String) async t
     throw MunkiError("Could not create icon \(pngName) in repo: failed to convert icon to png")
 }
 
-/// Generates a product icon from a startosinstall item
-/// and uploads to the repo. Returns repo identifier for icon
-func generatePNGFromStartOSInstallItem(_ repo: Repo, installerDMG: String, itemname: String) async throws -> String {
+/// Mounts a disk image, wrapping any mount error so the caller can tell it was a mount problem
+private func mountInstallerDMG(_ dmgPath: String) throws -> String {
     do {
-        let mountpoint = try mountdmg(installerDMG)
-        defer {
-            do {
-                try unmountdmg(mountpoint)
-            } catch {
-                printStderr(error.localizedDescription)
-            }
-        }
-        if let appPath = findInstallMacOSApp(mountpoint),
-           let iconPath = findIconForApp(appPath)
-        {
-            return try await convertAndInstallIcon(
-                repo, name: itemname, iconPath: iconPath
-            )
-        }
-        throw MunkiError("Unexpected error generating PNG from installer dmg")
+        return try mountdmg(dmgPath)
     } catch let error as MunkiError {
         throw MunkiError("Could not mount installer dmg: \(error.description)")
     } catch {
-        throw MunkiError("Unexpected error generating PNG from app on disk image: \(error)")
+        throw MunkiError("Unexpected error mounting installer dmg: \(error)")
     }
+}
+
+/// Generates a product icon from a startosinstall item
+/// and uploads to the repo. Returns repo identifier for icon
+func generatePNGFromStartOSInstallItem(_ repo: Repo, installerDMG: String, itemname: String) async throws -> String {
+    let mountpoint = try mountInstallerDMG(installerDMG)
+    defer {
+        do {
+            try unmountdmg(mountpoint)
+        } catch {
+            printStderr(error.localizedDescription)
+        }
+    }
+    if let appPath = findInstallMacOSApp(mountpoint),
+       let iconPath = findIconForApp(appPath)
+    {
+        return try await convertAndInstallIcon(
+            repo, name: itemname, iconPath: iconPath
+        )
+    }
+    throw MunkiError("Could not find an Install macOS app with an icon on the installer dmg")
 }
 
 /// Generates a product icon from a copy_from_dmg item
@@ -429,43 +434,37 @@ func generatePNGFromDMGitem(_ repo: Repo, dmgPath: String, pkginfo: PlistDict) a
     guard let itemname = pkginfo["name"] as? String else {
         throw MunkiError("pkginfo is missing 'name'")
     }
-    do {
-        let mountpoint = try mountdmg(dmgPath)
-        defer {
-            do {
-                try unmountdmg(mountpoint)
-            } catch {
-                printStderr(error.localizedDescription)
-            }
+    let mountpoint = try mountInstallerDMG(dmgPath)
+    defer {
+        do {
+            try unmountdmg(mountpoint)
+        } catch {
+            printStderr(error.localizedDescription)
         }
-        if let itemsToCopy = pkginfo["items_to_copy"] as? [PlistDict] {
-            for copyItem in itemsToCopy {
-                guard let sourceItem = copyItem["source_item"] as? String else { continue }
-                let sourcePath = (mountpoint as NSString).appendingPathComponent(sourceItem)
-                if sourceItem.hasSuffix(".app") {
-                    // direct app — use it
-                    if let iconPath = findIconForApp(sourcePath) {
+    }
+    if let itemsToCopy = pkginfo["items_to_copy"] as? [PlistDict] {
+        for copyItem in itemsToCopy {
+            guard let sourceItem = copyItem["source_item"] as? String else { continue }
+            let sourcePath = (mountpoint as NSString).appendingPathComponent(sourceItem)
+            if sourceItem.hasSuffix(".app") {
+                // direct app — use it
+                if let iconPath = findIconForApp(sourcePath) {
+                    return try await convertAndInstallIcon(repo, name: itemname, iconPath: iconPath)
+                }
+            } else if pathIsDirectory(sourcePath), !isApplication(sourcePath) {
+                // folder containing apps — use icon from first app found
+                let apps = applicationsInDirectory(sourcePath)
+                for appName in apps {
+                    let appPath = (sourcePath as NSString).appendingPathComponent(appName)
+                    if let iconPath = findIconForApp(appPath) {
                         return try await convertAndInstallIcon(repo, name: itemname, iconPath: iconPath)
-                    }
-                } else if pathIsDirectory(sourcePath), !isApplication(sourcePath) {
-                    // folder containing apps — use icon from first app found
-                    let apps = applicationsInDirectory(sourcePath)
-                    for appName in apps {
-                        let appPath = (sourcePath as NSString).appendingPathComponent(appName)
-                        if let iconPath = findIconForApp(appPath) {
-                            return try await convertAndInstallIcon(repo, name: itemname, iconPath: iconPath)
-                        }
                     }
                 }
             }
         }
-        // it's not an error if nothing we copy is an app
-        return ""
-    } catch let error as MunkiError {
-        throw MunkiError("Could not mount installer dmg: \(error.description)")
-    } catch {
-        throw MunkiError("Unexpected error generating PNG from app on disk image: \(error)")
     }
+    // it's not an error if nothing we copy is an app
+    return ""
 }
 
 /// Generates a product icon (or candidate icons) from an installer pkg
