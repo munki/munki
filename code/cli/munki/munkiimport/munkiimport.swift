@@ -226,10 +226,11 @@ struct MunkiImport: AsyncParsableCommand {
                 }
                 print()
                 if exactMatch {
-                    print("Import this item anyway? y/N] ", terminator: "")
-                    if let answer = readLine(),
-                       !answer.lowercased().hasPrefix("y")
-                    {
+                    print("Import this item anyway? [y/N] ", terminator: "")
+                    // anything other than yes (including end of input) means no
+                    guard let answer = readLine(),
+                          answer.lowercased().hasPrefix("y")
+                    else {
                         return
                     }
                 }
@@ -323,9 +324,10 @@ struct MunkiImport: AsyncParsableCommand {
 
             // Confirm import post-edit
             print("\nImport this item? [y/N] ", terminator: "")
-            if let answer = readLine(),
-               !answer.lowercased().hasPrefix("y")
-            {
+            // anything other than yes (including end of input) means no
+            guard let answer = readLine(),
+                  answer.lowercased().hasPrefix("y")
+            else {
                 return
             }
             // adjust subdir if needed
