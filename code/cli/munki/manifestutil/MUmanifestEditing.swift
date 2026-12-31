@@ -56,6 +56,8 @@ func removeManifestItem(repo: Repo, manifestName: String, section: String, item:
             print("Removed '\(item)' from \(section) of manifest \(manifestName).")
             return true
         }
+        // saveManifest already reported the failure
+        return false
     }
     printStderr("'\(item)' is not in \(section) of manifest \(manifestName).")
     return false
