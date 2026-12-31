@@ -536,39 +536,6 @@ func generatePNGsFromPkg(_ repo: Repo, itemPath: String, pkginfo: PlistDict, imp
     return importedPaths
 }
 
-/// Saves a product icon to the repo. Returns repo path.
-func copyIconToRepo(_ repo: Repo, iconPath: String) async throws -> String {
-    let destPath = "icons"
-    let iconName = (iconPath as NSString).lastPathComponent
-    let repoIdentifier = (destPath as NSString).appendingPathComponent(iconName)
-    do {
-        let iconList = try await listItemsOfKind(repo, "icon")
-        if iconList.contains(repoIdentifier) {
-            // need to first remove existing icon
-            do {
-                try await repo.delete(repoIdentifier)
-            } catch let error as MunkiError {
-                throw MunkiError("Could not delete existing icon in repo: \(error.description)")
-            } catch {
-                throw MunkiError("Could not delete existing icon in repo: \(error)")
-            }
-        }
-    } catch let error as MunkiError {
-        throw MunkiError("Could not get list of icons on repo: \(error.description)")
-    } catch {
-        throw MunkiError("Could not get list of icons on repo: \(error)")
-    }
-    print("Copying \(iconName) to \(repoIdentifier)...")
-    do {
-        try await repo.put(repoIdentifier, fromFile: iconPath)
-        return repoIdentifier
-    } catch let error as MunkiError {
-        throw MunkiError("Could not copy icon to repo: \(error.description)")
-    } catch {
-        throw MunkiError("Could not copy icon to repo: \(error)")
-    }
-}
-
 /// Extracts an icon (or icons) from an installer item, converts to png, and
 /// copies to repo. Returns repo path to imported icon(s)
 func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict, importMultiple: Bool = true) async throws -> [String] {
