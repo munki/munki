@@ -50,14 +50,15 @@ func copyInstallerItemToRepo(_ repo: Repo, itempath: String, version: String, su
             return destIdentifier
         }
     }
-    let name = (itemName as NSString).deletingPathExtension
+    var name = (itemName as NSString).deletingPathExtension
     var ext = (itemName as NSString).pathExtension
     if !ext.isEmpty {
         ext = "." + ext
     }
     if !version.isEmpty, !name.hasSuffix(version) {
         // add the version number to the end of the filename
-        itemName = "\(name)-\(version)\(ext)"
+        name = "\(name)-\(version)"
+        itemName = "\(name)\(ext)"
         destIdentifier = (destPath as NSString).appendingPathComponent(itemName)
     }
     do {
