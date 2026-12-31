@@ -119,7 +119,9 @@ func addPkg(repo: Repo, manifestName: String, pkgName: String, section: String =
     if let manifestCatalogs = manifest["catalogs"] as? [String],
        !manifestCatalogs.isEmpty
     {
-        let availablePkgNames = await getInstallerItemNames(repo: repo, catalogs: manifestCatalogs)
+        let availablePkgNames = await getInstallerItemNames(
+            repo: repo, catalogs: manifestCatalogs, includeUpdates: true
+        )
         if !availablePkgNames.contains(pkgName) {
             printStderr("WARNING: Item '\(pkgName)' is not available in any catalog of manifest \(manifestName)")
         }

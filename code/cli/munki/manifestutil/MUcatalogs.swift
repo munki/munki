@@ -48,8 +48,18 @@ extension ManifestUtil {
     }
 }
 
-/// Returns a list of unique installer item (pkg) names from the given list of catalogs
-func getInstallerItemNames(repo: Repo, catalogs: [String]) async -> [String] {
+/// Returns true if a catalog item is an update for other items (has a non-empty `update_for`)
+private func isUpdateItem(_ item: PlistDict) -> Bool {
+    if let updateFor = item["update_for"] as? [String] {
+        return !updateFor.isEmpty
+    }
+    // older pkginfo might have a single string
+    return !(item["update_for"] as? String ?? "").isEmpty
+}
+
+/// Returns a list of unique installer item (pkg) names from the given list of catalogs.
+/// Items that are updates for other items (have `update_for`) are omitted unless `includeUpdates` is true.
+func getInstallerItemNames(repo: Repo, catalogs: [String], includeUpdates: Bool = false) async -> [String] {
     var itemList = [String]()
     guard let catalogNames = await getCatalogNames(repo: repo) else {
         return itemList
@@ -60,7 +70,7 @@ func getInstallerItemNames(repo: Repo, catalogs: [String]) async -> [String] {
                 let data = try await repo.get("catalogs/\(catalogName)")
                 if let catalog = (try? readPlist(fromData: data)) as? [PlistDict] {
                     let itemNames = catalog.filter {
-                        ($0["update_for"] as? String ?? "").isEmpty &&
+                        (includeUpdates || !isUpdateItem($0)) &&
                             !(($0["name"] as? String ?? "").isEmpty)
                     }.map {
                         $0["name"] as? String ?? ""
