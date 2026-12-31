@@ -67,14 +67,21 @@ func printPlist(_ plist: PlistDict) {
 /// Input: a "normal" manifest
 /// Output: a manifest with the included\_manifest names replaced with dictionaries containing
 ///       the actual content of the included manifestd
-func expandIncludedManifests(repo: Repo, manifest: PlistDict) async -> PlistDict {
-    // No infinite loop checking! Be wary!
+/// `ancestors` is the chain of manifest names leading to `manifest` (starting with the top-level
+/// manifest); it's used to detect and skip circular includes.
+func expandIncludedManifests(repo: Repo, manifest: PlistDict, ancestors: [String] = []) async -> PlistDict {
     var expandedManifest = manifest
     if let includedManifests = manifest["included_manifests"] as? [String] {
         var expandedIncludedManifests = [PlistDict]()
         for name in includedManifests {
+            if ancestors.contains(name) {
+                printStderr("Skipping circular include of manifest '\(name)' (\((ancestors + [name]).joined(separator: " -> ")))")
+                continue
+            }
             if var includedManifest = await getManifest(repo: repo, name: name) {
-                includedManifest = await expandIncludedManifests(repo: repo, manifest: includedManifest)
+                includedManifest = await expandIncludedManifests(
+                    repo: repo, manifest: includedManifest, ancestors: ancestors + [name]
+                )
                 expandedIncludedManifests.append([name: includedManifest])
             }
         }
@@ -108,7 +115,7 @@ extension ManifestUtil {
             guard let repo = RepoConnection.shared.repo else { return }
             if var manifest = await getManifest(repo: repo, name: manifestName) {
                 if expand {
-                    manifest = await expandIncludedManifests(repo: repo, manifest: manifest)
+                    manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [manifestName])
                 }
                 if xml {
                     print((try? plistToString(manifest)) ?? "")
@@ -142,7 +149,7 @@ extension ManifestUtil {
         func run() async throws {
             guard let repo = RepoConnection.shared.repo else { return }
             if var manifest = await getManifest(repo: repo, name: manifestName) {
-                manifest = await expandIncludedManifests(repo: repo, manifest: manifest)
+                manifest = await expandIncludedManifests(repo: repo, manifest: manifest, ancestors: [manifestName])
                 if xml {
                     print((try? plistToString(manifest)) ?? "")
                 } else {
