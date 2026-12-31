@@ -631,14 +631,21 @@ func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> Strin
 }
 
 /// Opens pkginfo list in the user's chosen editor.
-func editPkgInfoInExternalEditor(_ pkginfo: PlistDict) -> PlistDict {
+/// If `askFirst` is false, the user isn't asked whether they want to edit; the editor is just opened.
+func editPkgInfoInExternalEditor(_ pkginfo: PlistDict, askFirst: Bool = true) -> PlistDict {
     guard let editor = adminPref("editor") as? String, !editor.isEmpty else {
         return pkginfo
     }
-    print("Edit pkginfo before upload? [y/N]: ", terminator: "")
-    if let answer = readLine(),
-       answer.lowercased().hasPrefix("y")
-    {
+    var wantsToEdit = !askFirst
+    if askFirst {
+        print("Edit pkginfo before upload? [y/N]: ", terminator: "")
+        if let answer = readLine(),
+           answer.lowercased().hasPrefix("y")
+        {
+            wantsToEdit = true
+        }
+    }
+    if wantsToEdit {
         guard let tempDir = TempDir.shared.makeTempDir() else {
             printStderr("Could not get a temporary working directory")
             return pkginfo

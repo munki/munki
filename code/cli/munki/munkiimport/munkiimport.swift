@@ -446,6 +446,18 @@ struct MunkiImport: AsyncParsableCommand {
         // One last chance to edit the pkginfo
         if !munkiImportOptions.nointeractive {
             pkginfo = editPkgInfoInExternalEditor(pkginfo)
+            // the edits might have broken something we depend on to name files in the repo
+            while let reason = invalidPkginfoNameOrVersionReason(pkginfo) {
+                printStderr("ERROR: \(reason).")
+                print("Edit pkginfo again? [y/N]: ", terminator: "")
+                guard let answer = readLine(),
+                      answer.lowercased().hasPrefix("y")
+                else {
+                    printStderr("The pkginfo was not saved. Note: the installer item has already been copied to the repo.")
+                    throw ExitCode(1)
+                }
+                pkginfo = editPkgInfoInExternalEditor(pkginfo, askFirst: false)
+            }
         }
         // Now upload pkginfo
         var pkginfoPath = ""
