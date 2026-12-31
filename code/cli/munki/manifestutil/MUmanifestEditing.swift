@@ -20,12 +20,25 @@
 import ArgumentParser
 import Foundation
 
+/// Returns the items in a manifest section that should be an array of strings.
+/// A missing section is treated as empty. If the section exists but is something else,
+/// reports that and returns nil so callers don't overwrite data they don't understand.
+func stringItems(in manifest: PlistDict, section: String, manifestName: String) -> [String]? {
+    guard let value = manifest[section] else {
+        return []
+    }
+    guard let items = value as? [String] else {
+        printStderr("\(section) of manifest \(manifestName) is not an array of strings. No changes made.")
+        return nil
+    }
+    return items
+}
+
 /// Adds an item to a section of a manifest
 func addManifestItem(repo: Repo, manifestName: String, section: String, item: String, addToTop: Bool = false) async -> Bool {
-    guard var manifest = await getManifest(repo: repo, name: manifestName) else {
+    guard var manifest = await getManifest(repo: repo, name: manifestName), var sectionItems = stringItems(in: manifest, section: section, manifestName: manifestName) else {
         return false
     }
-    var sectionItems = manifest[section] as? [String] ?? []
     if sectionItems.contains(item) {
         printStderr("'\(item)' is already in \(section) of manifest \(manifestName)")
         return false
@@ -45,10 +58,9 @@ func addManifestItem(repo: Repo, manifestName: String, section: String, item: St
 
 /// Remove item from section of manifest
 func removeManifestItem(repo: Repo, manifestName: String, section: String, item: String) async -> Bool {
-    guard var manifest = await getManifest(repo: repo, name: manifestName) else {
+    guard var manifest = await getManifest(repo: repo, name: manifestName), var sectionItems = stringItems(in: manifest, section: section, manifestName: manifestName) else {
         return false
     }
-    var sectionItems = manifest[section] as? [String] ?? []
     if let index = sectionItems.firstIndex(of: item) {
         sectionItems.remove(at: index)
         manifest[section] = sectionItems
@@ -131,17 +143,18 @@ func addPkg(repo: Repo, manifestName: String, pkgName: String, section: String =
 
 /// Moves an item from managed\_installs to managed\_uninstalls
 func moveInstallToUninstall(repo: Repo, manifestName: String, item: String) async -> Bool {
-    guard var manifest = await getManifest(repo: repo, name: manifestName) else {
+    guard var manifest = await getManifest(repo: repo, name: manifestName), var managedInstalls = stringItems(in: manifest, section: "managed_installs", manifestName: manifestName) else {
         return false
     }
-    var managedInstalls = manifest["managed_installs"] as? [String] ?? []
     if let index = managedInstalls.firstIndex(of: item) {
         managedInstalls.remove(at: index)
     } else {
         printStderr("Item '\(item)' not found in managed_installs of manifest \(manifestName). No changes made.")
         return false
     }
-    var managedUninstalls = manifest["managed_uninstalls"] as? [String] ?? []
+    guard var managedUninstalls = stringItems(in: manifest, section: "managed_uninstalls", manifestName: manifestName) else {
+        return false
+    }
     var managedUninstallsMessage = ""
     if managedUninstalls.contains(item) {
         managedUninstallsMessage = "Item '\(item)' is already in managed_uninstalls of manifest \(manifestName)."
