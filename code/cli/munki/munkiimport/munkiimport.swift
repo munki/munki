@@ -345,8 +345,9 @@ struct MunkiImport: AsyncParsableCommand {
                     // We aren't handling the case of alternate implementations
                     // of FileRepo-like repos.
                     let installerItemDirPath = (installerItemAbsPath as NSString).deletingLastPathComponent
-                    let startIndex = installerItemDirPath.index(installerItemDirPath.startIndex, offsetBy: repoPkgsDir.count)
-                    munkiImportOptions.subdirectory = String(installerItemDirPath[startIndex...])
+                    // (if the item is directly in the pkgs directory, the dir path is
+                    // shorter than repoPkgsDir and this gives an empty subdirectory)
+                    munkiImportOptions.subdirectory = String(installerItemDirPath.dropFirst(repoPkgsDir.count))
                 }
             }
             munkiImportOptions.subdirectory = await promptForSubdirectory(repo, munkiImportOptions.subdirectory)
