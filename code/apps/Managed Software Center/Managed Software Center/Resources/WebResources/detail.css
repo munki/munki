@@ -74,6 +74,11 @@ body.product .product-detail .product-info .product-review p a {
     color: var(--description-link-color);
 }
 
+body.product .product-detail .product-info .product-review p.collection-progress {
+    margin-top: 10px;
+    color: var(--text-color-subdued);
+}
+
 div.product-btn.box-flex {
     margin-top: 24px;
 }

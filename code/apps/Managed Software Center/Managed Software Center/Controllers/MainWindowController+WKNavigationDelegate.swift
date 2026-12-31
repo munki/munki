@@ -106,6 +106,8 @@ extension MainWindowController: WKNavigationDelegate {
             highlightSidebarItemByPage(MunkiURL.software.rawValue)
         } else if pagename == "categories.html" || pagename.hasPrefix("category-") {
             highlightSidebarItemByPage(MunkiURL.categories.rawValue)
+        } else if pagename == "collections.html" || pagename.hasPrefix("collection-") {
+            highlightSidebarItemByPage(MunkiURL.collections.rawValue)
         } else if pagename == "myitems.html" {
             highlightSidebarItemByPage(MunkiURL.myItems.rawValue)
         } else if pagename == "updates.html" || pagename.hasPrefix("updatedetail-") {

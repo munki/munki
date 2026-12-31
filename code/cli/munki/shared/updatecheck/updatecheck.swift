@@ -21,10 +21,10 @@ import Foundation
 
 private let display = DisplayAndLog.main
 
-/// Download display icons for optional installs and active installs/removals
+/// Download display icons for optional installs, collections, and active installs/removals
 func downloadIconsForActiveItems(_ installInfo: PlistDict) {
     var itemList = [PlistDict]()
-    for key in ["optional_installs", "managed_installs", "removals", "problem_items"] {
+    for key in ["optional_installs", "managed_installs", "removals", "problem_items", "collections"] {
         itemList += installInfo[key] as? [PlistDict] ?? []
     }
     if let stagedOSInstallerInfo = getStagedOSInstallerInfo() {
@@ -104,7 +104,7 @@ func processLocalOnlyManifest(catalogList: [String], installInfo: inout PlistDic
             localOnlyManifest[key] = nil
         }
     }
-    for key in ["managed_installs", "managed_uninstalls", "managed_updates", "optional_installs", "optional_uninstalls", "default_installs", "featured_items"] {
+    for key in ["managed_installs", "managed_uninstalls", "managed_updates", "optional_installs", "optional_uninstalls", "default_installs", "featured_items", "collections"] {
         display.info("Processing \(key) in \(localOnlyManifestName)")
         _ = try await processManifest(
             localOnlyManifest,
@@ -416,6 +416,24 @@ func checkForUpdates(clientID: String? = nil, localManifestPath: String? = nil) 
         )
         for item in inFeaturedItems.subtracting(inOptionalInstalls) {
             display.warning("\(item) is in the list of featured_items, but is not in the list of optional_installs. Will be ignored.")
+        }
+
+        // build list of collections of optional installs
+        _ = try await processManifest(
+            mainManifest,
+            forKey: "collections",
+            installInfo: &installInfo,
+            manifestName: mainManifestName
+        )
+        if stopRequested() {
+            return .noUpdatesAvailable
+        }
+        if let collections = installInfo["collections"] as? [PlistDict] {
+            let available = availableCollections(
+                collections,
+                optionalInstalls: installInfo["optional_installs"] as? [PlistDict] ?? []
+            )
+            installInfo["collections"] = available.isEmpty ? nil : available
         }
 
         // verify available license seats for optional installs

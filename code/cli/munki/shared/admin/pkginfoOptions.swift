@@ -303,7 +303,7 @@ struct AdditionalPkginfoOptions: ParsableArguments {
     var autoremove = false
 
     @Flag(name: [.customLong("OnDemand")],
-          help: "Indicates this package should be an OnDemand package. These items should only be used as optional_installs.")
+          help: "Indicates this package should be an OnDemand package. These items should only be used as optional_installs, and can't be in collections.")
     var onDemand = false
 
     @Option(name: [.long, .customLong("minimum_munki_version")],

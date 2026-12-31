@@ -436,4 +436,153 @@ struct manifestsTests {
     @Test func otherErrorDoesNotTryNextName() {
         #expect(!shouldTryNextManifestName(after: CocoaError(.fileNoSuchFile)))
     }
+
+    /// Processes the collections key of a primary manifest
+    private func processCollections(in manifest: PlistDict) async throws -> [PlistDict] {
+        var installInfo = PlistDict()
+        try await processManifest(
+            manifest,
+            forKey: "collections",
+            installInfo: &installInfo,
+            parentCatalogs: ["testing"],
+            manifestName: "collectionsPrimary"
+        )
+        return installInfo["collections"] as? [PlistDict] ?? []
+    }
+
+    private func names(_ items: [PlistDict]) -> [String] {
+        return items.map { $0["name"] as? String ?? "" }
+    }
+
+    @Test func manifestWithoutCollectionsAddsNone() async throws {
+        var installInfo = PlistDict()
+        try await processManifest(
+            ["featured_items": ["Item"]],
+            forKey: "collections",
+            installInfo: &installInfo,
+            parentCatalogs: ["testing"],
+            manifestName: "collectionsPrimary"
+        )
+        #expect(installInfo.isEmpty)
+    }
+
+    @Test func collectionsKeepTheirKeys() async throws {
+        let collections = try await processCollections(in: ["collections": [
+            [
+                "name": "Design",
+                "display_name": "Design Tools",
+                "description": "For designers",
+                "icon_name": "Tools",
+                "items": ["Item"],
+            ] as PlistDict,
+        ]])
+        let collection = try #require(collections.first)
+        #expect(collections.count == 1)
+        #expect(collection["display_name"] as? String == "Design Tools")
+        #expect(collection["description"] as? String == "For designers")
+        #expect(collection["icon_name"] as? String == "Tools")
+        #expect(collection["items"] as? [String] == ["Item"])
+    }
+
+    /// Included manifests are processed first, and a collection whose name
+    /// was already used is ignored, not merged
+    @Test func firstCollectionWithANameIsUsed() async throws {
+        let paths = try cacheTestManifests([
+            "collectionsLeft": ["included_manifests": ["collectionsShared"]],
+            "collectionsRight": ["included_manifests": ["collectionsShared"]],
+            "collectionsShared": ["collections": [["name": "Team", "items": ["Shared"]] as PlistDict]],
+        ])
+        defer { uncacheTestManifests(Array(paths.keys)) }
+
+        let collections = try await processCollections(in: [
+            "included_manifests": ["collectionsLeft", "collectionsRight"],
+            "collections": [
+                ["name": "Team", "items": ["Primary"]] as PlistDict,
+                ["name": "Other", "items": ["Primary"]] as PlistDict,
+            ],
+        ])
+        #expect(names(collections) == ["Team", "Other"])
+        #expect(collections.first?["items"] as? [String] == ["Shared"])
+    }
+
+    @Test func collectionsFollowConditions() async throws {
+        // This suite is serialized and is the only one using PredicateInfo.
+        let savedPredicateInfo = PredicateInfo.shared.info
+        PredicateInfo.shared.info = ["os_vers": "test"]
+        defer { PredicateInfo.shared.info = savedPredicateInfo }
+
+        let collections = try await processCollections(in: ["conditional_items": [
+            [
+                "condition": "os_vers == 'test'",
+                "collections": [["name": "Matches", "items": ["Item"]] as PlistDict],
+            ] as PlistDict,
+            [
+                "condition": "os_vers == 'other'",
+                "collections": [["name": "DoesNotMatch", "items": ["Item"]] as PlistDict],
+            ] as PlistDict,
+        ]])
+        #expect(names(collections) == ["Matches"])
+    }
+
+    @Test func invalidCollectionsAreSkipped() async throws {
+        let collections = try await processCollections(in: ["collections": [
+            "not a dictionary",
+            ["items": ["Item"]] as PlistDict,
+            ["name": "", "items": ["Item"]] as PlistDict,
+            ["name": 1, "items": ["Item"]] as PlistDict,
+            ["name": "Audio/Video", "items": ["Item"]] as PlistDict,
+            ["name": "NoItems"] as PlistDict,
+            ["name": "EmptyItems", "items": [String]()] as PlistDict,
+            ["name": "ItemsIsAString", "items": "Item"] as PlistDict,
+            ["name": "ItemsHoldsNumbers", "items": [1, 2]] as PlistDict,
+            ["name": "Valid", "items": ["Item"]] as PlistDict,
+        ] as [Any]])
+        #expect(names(collections) == ["Valid"])
+    }
+
+    @Test func collectionsThatIsNotAnArrayIsIgnored() async throws {
+        let collections = try await processCollections(
+            in: ["collections": ["name": "Team", "items": ["Item"]] as PlistDict]
+        )
+        #expect(collections.isEmpty)
+    }
+
+    /// Only optional installs are used, in the collection's order. Managed
+    /// items are never in the list of optional installs, so they're left out
+    /// the same way as items that aren't offered to this machine.
+    @Test func collectionsOnlyHaveOptionalInstalls() {
+        let available = availableCollections(
+            [["name": "Team", "display_name": "The Team", "items": ["C", "Managed", "A", "B", "A"]]],
+            optionalInstalls: [["name": "A"], ["name": "B"], ["name": "C"], ["name": "D"]]
+        )
+        #expect(available.count == 1)
+        #expect(available.first?["items"] as? [String] == ["C", "A", "B"])
+        #expect(available.first?["display_name"] as? String == "The Team")
+    }
+
+    @Test func collectionsNeedOneAvailableItem() {
+        let available = availableCollections(
+            [
+                ["name": "None", "items": ["X", "Y"]],
+                ["name": "One", "items": ["X", "A", "Y"]],
+            ],
+            optionalInstalls: [["name": "A"]]
+        )
+        #expect(names(available) == ["One"])
+        #expect(available.first?["items"] as? [String] == ["A"])
+    }
+
+    /// OnDemand items never count as installed, so they can't be in a
+    /// collection
+    @Test func collectionsLeaveOutOnDemandItems() {
+        let available = availableCollections(
+            [
+                ["name": "Mixed", "items": ["PrinterReset", "A"]],
+                ["name": "OnlyOnDemand", "items": ["PrinterReset"]],
+            ],
+            optionalInstalls: [["name": "A", "OnDemand": false], ["name": "PrinterReset", "OnDemand": true]]
+        )
+        #expect(names(available) == ["Mixed"])
+        #expect(available.first?["items"] as? [String] == ["A"])
+    }
 }

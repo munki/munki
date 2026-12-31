@@ -664,6 +664,22 @@ div.lockup-container div.lockup.category li.genre a {
     color: var(--text-color-subdued);
 }
 
+div.lockup-container div.lockup.collection ul {
+    margin-right: 20px;
+}
+
+div.lockup-container div.lockup.collection li.description {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+}
+
+div.lockup-container div.lockup.collection li.description * {
+    display: inline;
+    font-size: 12px;
+}
+
 div.msc-button.small {
     display: inline;
 }

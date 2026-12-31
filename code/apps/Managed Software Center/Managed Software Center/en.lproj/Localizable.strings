@@ -4,6 +4,9 @@
 /* Multiple Apple updates message */
 "%@ available Apple updates" = "%@ available Apple updates";
 
+/* Collection progress text */
+"%@ of %@ installed" = "%@ of %@ installed";
+
 /* Multiple Updates message */
 "%@ pending updates" = "%@ pending updates";
 
@@ -118,6 +121,9 @@
 /* Checking For Updates message */
 "Checking for updates..." = "Checking for updates...";
 
+/* Collections label */
+"Collections" = "Collections";
+
 /* Blocking Apps Running title */
 "Conflicting applications running" = "Conflicting applications running";
 
@@ -201,6 +207,9 @@
 
 /* Install Requested status text */
 "Install requested" = "Install requested";
+
+/* Install All button title */
+"Install All" = "Install All";
 
 /* Install Required action text */
 "Install Required" = "Install Required";

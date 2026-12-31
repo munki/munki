@@ -369,6 +369,93 @@ func removeFromSelfServeUninstalls(_ itemName: String) {
     removeItemFromSelfServeSection(itemname: itemName, section: "managed_uninstalls")
 }
 
+/// Adds the collections defined in a manifest to installInfo.
+///
+/// Collections that aren't valid are skipped with a warning. If more than one
+/// collection has the same name, the first one processed is used, as for
+/// repeated optional_installs.
+func addCollections(
+    _ manifestValue: Any,
+    from manifestName: String,
+    to installInfo: inout PlistDict
+) {
+    guard let candidates = manifestValue as? [Any] else {
+        display.warning("collections in \(manifestName) is not an array. Will be ignored.")
+        return
+    }
+    var collections = installInfo["collections"] as? [PlistDict] ?? []
+    for candidate in candidates {
+        guard let collection = candidate as? PlistDict,
+              let name = collection["name"] as? String,
+              !name.isEmpty
+        else {
+            display.warning("A collection in \(manifestName) has no name. Will be ignored.")
+            continue
+        }
+        // the name is part of a page's file name in Managed Software Center
+        if name.contains("/") {
+            display.warning("Collection \(name) in \(manifestName) has a / in its name. Use display_name for that. Will be ignored.")
+            continue
+        }
+        guard let items = collection["items"] as? [String], !items.isEmpty else {
+            display.warning("Collection \(name) in \(manifestName) has no valid list of items. Will be ignored.")
+            continue
+        }
+        display.debug1("* Processing collection \(name)")
+        if collections.contains(where: { $0["name"] as? String == name }) {
+            display.debug1("Collection \(name) has already been processed.")
+            continue
+        }
+        collections.append(collection)
+    }
+    installInfo["collections"] = collections
+}
+
+/// Returns the collections that apply to this machine.
+///
+/// Collections group optional installs. An item is used only if it's also in
+/// optional_installs for this machine. A collection with no usable items is
+/// left out.
+///
+/// OnDemand items can't be in a collection. They never count as installed, so
+/// the collection could never be completely installed, and installing the
+/// collection again would run them again.
+func availableCollections(
+    _ collections: [PlistDict],
+    optionalInstalls: [PlistDict]
+) -> [PlistDict] {
+    var optionalInstallsByName = [String: PlistDict]()
+    for item in optionalInstalls {
+        if let name = item["name"] as? String {
+            optionalInstallsByName[name] = item
+        }
+    }
+    var available = [PlistDict]()
+    for collection in collections {
+        let collectionName = collection["name"] as? String ?? ""
+        var items = [String]()
+        for item in collection["items"] as? [String] ?? [] where !items.contains(item) {
+            guard let optionalInstall = optionalInstallsByName[item] else {
+                display.debug1("\(item) in collection \(collectionName) is not in the list of optional_installs. Will be ignored.")
+                continue
+            }
+            if optionalInstall["OnDemand"] as? Bool ?? false {
+                display.warning("\(item) is an OnDemand item, so it can't be in collection \(collectionName). Will be ignored.")
+                continue
+            }
+            items.append(item)
+        }
+        if items.isEmpty {
+            display.debug1("Collection \(collectionName) has no available items. Will be ignored.")
+            continue
+        }
+        var availableCollection = collection
+        availableCollection["items"] = items
+        available.append(availableCollection)
+    }
+    return available
+}
+
 /// Processes keys in manifests to build the lists of items to install and
 /// remove.
 ///
@@ -473,6 +560,10 @@ func processManifest(
         featuredItems += itemList
         featuredItems = Array(Set(featuredItems))
         installInfo["featured_items"] = featuredItems
+    } else if key == "collections",
+              let collections = manifestdata[key]
+    {
+        addCollections(collections, from: displayName, to: &installInfo)
     } else if let itemList = manifestdata[key] as? [String] {
         for item in itemList {
             if stopRequested() {
