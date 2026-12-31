@@ -597,6 +597,12 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
         appleUpdateCount = doAppleUpdateCheckIfAppropriate(
             appleUpdatesOnly: appleupdatesonly
         )
+        if appleupdatesonly, !commonOptions.installOnly {
+            // normally we record the result of checking for Munki updates,
+            // but if we are only doing Apple updates, we should record the
+            // result of the Apple updates check
+            recordUpdateCheckResult(appleUpdateCount > 0 ? .updatesAvailable : .noUpdatesAvailable)
+        }
         // display any available update info
         if updateCheckResult == .updatesAvailable {
             displayUpdateInfo()
