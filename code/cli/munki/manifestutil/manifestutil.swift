@@ -56,6 +56,12 @@ class RepoConnection {
     var repo: Repo?
 
     private init() {
+        reconnect()
+    }
+
+    /// (Re)connects to the repo using the current preferences.
+    /// Errors are reported by connectToRepo; `repo` is nil if the connection failed.
+    func reconnect() {
         repo = try? connectToRepo()
     }
 }

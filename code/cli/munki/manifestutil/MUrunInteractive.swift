@@ -314,7 +314,11 @@ extension ManifestUtil {
                     } else {
                         try command.run()
                     }
-                    if recacheManifestCmds.contains(commandString) {
+                    if commandString == "configure" {
+                        // the repo settings may have changed
+                        RepoConnection.shared.reconnect()
+                        await TabCompleter.shared.cache()
+                    } else if recacheManifestCmds.contains(commandString) {
                         await TabCompleter.shared.cache(manifestsOnly: true)
                     }
                 } catch {
