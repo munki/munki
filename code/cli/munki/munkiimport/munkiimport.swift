@@ -360,6 +360,17 @@ struct MunkiImport: AsyncParsableCommand {
             }
             munkiImportOptions.subdirectory = selectedSubdirectory
         }
+        // make sure we have usable values before we start uploading anything
+        if let reason = invalidPkginfoNameOrVersionReason(pkginfo) {
+            printStderr("ERROR: \(reason). Nothing was imported.")
+            throw ExitCode(1)
+        }
+        if let subdirectory = munkiImportOptions.subdirectory,
+           let reason = invalidSubdirectoryReason(subdirectory)
+        {
+            printStderr("ERROR: \(reason). Nothing was imported.")
+            throw ExitCode(1)
+        }
         // if we have an icon, upload it
         if let iconPath = munkiImportOptions.iconPath,
            let name = pkginfo["name"] as? String

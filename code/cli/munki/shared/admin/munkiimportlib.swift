@@ -594,6 +594,33 @@ func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict,
     return [String]()
 }
 
+/// Returns a description of the problem if `subdirectory` can't be used as a subdirectory of
+/// the repo's pkgs and pkgsinfo directories (absolute paths, or "." or ".." components,
+/// could refer to locations outside them); returns nil if it's fine.
+func invalidSubdirectoryReason(_ subdirectory: String) -> String? {
+    let components = subdirectory.split(separator: "/", omittingEmptySubsequences: false)
+    if subdirectory.hasPrefix("/") || components.contains(where: { $0 == "." || $0 == ".." }) {
+        return "Invalid subdirectory '\(subdirectory)': it must be a relative path without '.' or '..' components"
+    }
+    return nil
+}
+
+/// Returns a description of the problem if the pkginfo's name or version can't be used to
+/// build repo file names; returns nil if they're fine.
+func invalidPkginfoNameOrVersionReason(_ pkginfo: PlistDict) -> String? {
+    for key in ["name", "version"] {
+        guard let value = pkginfo[key] as? String,
+              !value.trimmingCharacters(in: .whitespaces).isEmpty
+        else {
+            return "pkginfo is missing a value for '\(key)'"
+        }
+        if value.contains("/") {
+            return "pkginfo '\(key)' (\(value)) can't contain '/'"
+        }
+    }
+    return nil
+}
+
 /// Prompts the user for a subdirectory for the pkg and pkginfo.
 /// Returns nil if input ends (EOF) before the user has chosen one.
 func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> String? {
@@ -604,9 +631,17 @@ func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> Strin
     }
 
     while true {
-        guard let selectedDir = getInput(prompt: "Upload item to subdirectory: ", defaultText: subdirectory) else {
+        guard var selectedDir = getInput(prompt: "Upload item to subdirectory: ", defaultText: subdirectory) else {
             // end of input
             return nil
+        }
+        // fix in case the user accidentally starts the subdirectory with a slash
+        if selectedDir.hasPrefix("/") {
+            selectedDir.removeFirst()
+        }
+        if let reason = invalidSubdirectoryReason(selectedDir) {
+            printStderr(reason)
+            continue
         }
         if existingSubdirs.contains(selectedDir) {
             return selectedDir
