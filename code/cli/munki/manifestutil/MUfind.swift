@@ -20,42 +20,61 @@
 import ArgumentParser
 import Foundation
 
-/// find text in manifests, optionally limiting the search to a single section
+/// Searches one level of a manifest (the top level, or one conditional_items entry) for `findText`
+/// (which must already be uppercased), printing matches and recursing into conditional_items.
+/// `context` describes where in the manifest `dict` is, e.g. ["conditional_items: machine_type == \"laptop\""].
+/// Returns the number of matches found.
+private func searchManifestDict(
+    _ upperFindText: String, in dict: PlistDict, manifestName: String, section: String, context: [String] = []
+) -> Int {
+    var count = 0
+    // if section is not specified, check all sections, otherwise just the one
+    let sectionsToCheck = section.isEmpty ? dict.keys.sorted() : [section]
+    for key in sectionsToCheck {
+        var items = [String]()
+        if let sectionItems = dict[key] as? [String] {
+            items = sectionItems
+        } else if let item = dict[key] as? String {
+            items = [item]
+        }
+        for item in items where item.uppercased().contains(upperFindText) {
+            count += 1
+            // print where we found it along with the manifest name
+            let location = section.isEmpty ? context + [key] : context
+            if location.isEmpty {
+                print("\(manifestName): \(item)")
+            } else {
+                print("\(manifestName) (\(location.joined(separator: ", "))): \(item)")
+            }
+        }
+    }
+    // conditional items can contain any of the sections, and more conditional items
+    for conditionalItem in dict["conditional_items"] as? [PlistDict] ?? [] {
+        let condition = conditionalItem["condition"] as? String ?? ""
+        count += searchManifestDict(
+            upperFindText,
+            in: conditionalItem,
+            manifestName: manifestName,
+            section: section,
+            context: context + ["conditional_items: \(condition)"]
+        )
+    }
+    return count
+}
+
+/// find text in manifests, optionally limiting the search to a single section.
+/// Returns false if the manifests couldn't be listed.
 func findTextInManifests(repo: Repo, findText: String, section: String = "") async -> Bool {
     var count = 0
     guard let manifestNames = await getManifestNames(repo: repo) else {
         return false
     }
+    let upperFindText = findText.uppercased()
     for name in manifestNames {
         guard let manifest = await getManifest(repo: repo, name: name) else {
             continue
         }
-        // if section is not specified, check all sections
-        // of the manifest, otherwise just the one
-        let sectionsToCheck = section.isEmpty ? Array(manifest.keys) : [section]
-        for key in sectionsToCheck {
-            if let items = manifest[key] as? [String] {
-                for item in items {
-                    if item.uppercased().contains(findText.uppercased()) {
-                        count += 1
-                        if section.isEmpty {
-                            // print key along with manifest name
-                            print("\(name) (\(key)): \(item)")
-                        } else {
-                            print("\(name): \(item)")
-                        }
-                    }
-                }
-            } else if let item = manifest[key] as? String, item.uppercased().contains(findText.uppercased()) {
-                count += 1
-                if section.isEmpty {
-                    // print section along with manifest name
-                    print("\(name) (\(key)): \(item)")
-                } else {
-                    print("\(name): \(item)")
-                }
-            }
-        }
+        count += searchManifestDict(upperFindText, in: manifest, manifestName: name, section: section)
     }
     print("\(count) matches found.")
     return true
