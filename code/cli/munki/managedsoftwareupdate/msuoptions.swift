@@ -52,6 +52,9 @@ struct MSUCommonOptions: ParsableArguments {
         if installOnly, checkOnly {
             throw ValidationError("--installonly and --checkonly are mutually exclusive")
         }
+        if appleSUSPkgsOnly, munkiPkgsOnly {
+            throw ValidationError("--applesuspkgsonly and --munkipkgsonly are mutually exclusive")
+        }
     }
 }
 
