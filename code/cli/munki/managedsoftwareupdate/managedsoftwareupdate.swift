@@ -273,7 +273,9 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
         recordUpdateCheckResult(.checkDidntStart)
         // tell status app we're done sending status
         munkiStatusQuit()
-        throw ExitCode(EXIT_STATUS_PREFLIGHT_FAILURE)
+        TempDir.shared.cleanUp()
+        // exit with the preflight's own exit code so callers can tell why we didn't run
+        throw ExitCode(Int32(clamping: result))
     }
 
     /// Do our update check against the Munki repo
