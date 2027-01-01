@@ -121,6 +121,32 @@ func runPreOrPostScript(name: String, runType: String) async -> ScriptOutcome {
     return await runMunkiDirScript(scriptPath, taskName: name, runType: runType)
 }
 
+/// Disables a script so it won't be run again, but leaves it in place for an admin to investigate:
+/// removes its execute permissions and renames it with a ".disabled" extension.
+func disableScript(_ scriptPath: String) {
+    let fileManager = FileManager.default
+    do {
+        let attributes = try fileManager.attributesOfItem(atPath: scriptPath)
+        if let permissions = attributes[.posixPermissions] as? Int {
+            try fileManager.setAttributes(
+                [.posixPermissions: permissions & ~0o111], ofItemAtPath: scriptPath
+            )
+        }
+    } catch {
+        display.warning("Could not remove execute permissions from \(scriptPath): \(error.localizedDescription)")
+    }
+    let disabledPath = scriptPath + ".disabled"
+    if pathExists(disabledPath) {
+        try? fileManager.removeItem(atPath: disabledPath)
+    }
+    do {
+        try fileManager.moveItem(atPath: scriptPath, toPath: disabledPath)
+        display.warning("Disabled \(scriptPath) because it timed out. It was renamed to \(disabledPath) and will not be run again.")
+    } catch {
+        display.warning("Could not rename \(scriptPath) to \(disabledPath): \(error.localizedDescription)")
+    }
+}
+
 /// If there are executables inside the cleanup directory,
 /// run them and remove them if successful
 /// NOTE: historically, this has been used to clean up the Python framework when updating
@@ -135,9 +161,16 @@ func doCleanupTasks(runType: String) async {
             let fullPath = (cleanupdir as NSString).appendingPathComponent(itemName)
             if pathIsExecutableFile(fullPath) {
                 let outcome = await runMunkiDirScript(fullPath, taskName: "cleanup", runType: runType)
-                // only remove scripts that actually ran and succeeded
-                if outcome == .exited(0) {
+                switch outcome {
+                case .exited(0):
+                    // the script ran and succeeded; we're done with it
                     try? FileManager.default.removeItem(atPath: fullPath)
+                case .timedOut:
+                    // don't try to run a script that hangs on every run, but leave it for the admin
+                    disableScript(fullPath)
+                default:
+                    // the script failed or couldn't be run; leave it to be tried again
+                    break
                 }
             }
         }
