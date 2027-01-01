@@ -448,11 +448,18 @@ func doRestart(shutdown: Bool = false) {
         // We actually should almost never get here; generally Munki knows
         // a restart is needed before even starting the updates and forces
         // a logout before applying the updates
-        display.info("Notifying currently logged-in user to restart.")
+        if shutdown {
+            // The alert in Managed Software Center/MunkiStatus can currently only ask for a restart
+            // In practice, I have not seen any update ask for a _shutdown_ instead of a _restart_
+            // in many years, so this may not be important to distinguish any longer
+            display.info("Notifying currently logged-in user. (A shut down is needed, but the alert can only ask for a restart.)")
+        } else {
+            display.info("Notifying currently logged-in user to restart.")
+        }
         munkiStatusActivate()
         munkiStatusRestartAlert()
     } else {
-        print("Please restart immediately.")
+        print(shutdown ? "Please shut down immediately." : "Please restart immediately.")
     }
 }
 
