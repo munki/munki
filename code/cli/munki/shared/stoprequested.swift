@@ -26,6 +26,7 @@ func stopRequested() -> Bool {
         static let shared = StopRequested()
 
         var stopRequested = false
+        var ignoredFlagReported = false
 
         private init() {
             //
@@ -34,11 +35,29 @@ func stopRequested() -> Bool {
     if StopRequested.shared.stopRequested {
         return true
     }
-    if pathExists(STOPREQUESTEDFLAG) {
+    if fileType(STOPREQUESTEDFLAG) == nil {
+        return false
+    }
+    // Managed Software Center creates the flag as the console user, MunkiStatus as root.
+    // Any user can create something else here.
+    let owner = ownerID(STOPREQUESTEDFLAG)
+    let trusted = pathIsRegularFile(STOPREQUESTEDFLAG) &&
+        (owner == 0 || owner == ownerID("/dev/console"))
+    let removed = removeFlagFile(STOPREQUESTEDFLAG)
+    if trusted, removed {
         StopRequested.shared.stopRequested = true
         DisplayAndLog.main.info("### User stopped session ###")
-        try? FileManager.default.removeItem(atPath: STOPREQUESTEDFLAG)
         return true
+    }
+    if !StopRequested.shared.ignoredFlagReported {
+        StopRequested.shared.ignoredFlagReported = true
+        if removed {
+            DisplayAndLog.main.warning(
+                "Ignored \(STOPREQUESTEDFLAG): not a regular file owned by root or the console user"
+            )
+        } else {
+            DisplayAndLog.main.error("Ignored \(STOPREQUESTEDFLAG): could not remove it")
+        }
     }
     return false
 }

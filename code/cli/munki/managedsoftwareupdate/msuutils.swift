@@ -237,7 +237,7 @@ func recordUpdateCheckResult(_ result: UpdateCheckResult) {
     setPref("LastCheckResult", result.rawValue)
 }
 
-/// If this run recorded no errors, store its end time as LastRunWithNoErrors.
+/// If this run recorded no errors and was not stopped, store its end time as LastRunWithNoErrors.
 /// The value is kept as a preference so it persists across runs, and is
 /// also included in the report so that reporting tools can tell when
 /// Munki last completed a run without errors, even if the current run
@@ -245,7 +245,7 @@ func recordUpdateCheckResult(_ result: UpdateCheckResult) {
 /// runs inherit the Errors from the preceding check run's report.
 func recordLastRunWithNoErrors(endTime: Date) {
     let errors = Report.shared.retrieve(key: "Errors") as? [String] ?? []
-    if errors.isEmpty {
+    if errors.isEmpty, !stopRequested() {
         setPref("LastRunWithNoErrors", endTime)
     }
     if let lastRunWithNoErrors = datePref("LastRunWithNoErrors") {

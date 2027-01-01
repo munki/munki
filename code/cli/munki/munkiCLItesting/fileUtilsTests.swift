@@ -59,6 +59,44 @@ struct fileTypeTests {
     }
 }
 
+struct removeFlagFileTests {
+    private func makeImmutableLink(_ path: String) throws {
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: "/")
+        try #require(lchflags(path, UInt32(UF_IMMUTABLE)) == 0, "Can't set the immutable flag")
+    }
+
+    @Test func removesWhateverIsAtThePath() throws {
+        let filemanager = FileManager.default
+        let testDirectoryPath = try #require(
+            TempDir.shared.path, "Can't get temp directory path"
+        )
+        let directory = testDirectoryPath + "/removeFlagFile"
+        try filemanager.createDirectory(atPath: directory, withIntermediateDirectories: false)
+        defer {
+            // a directory that could not be removed was renamed, and still holds its link
+            for name in (try? filemanager.contentsOfDirectory(atPath: directory)) ?? [] {
+                _ = lchflags("\(directory)/\(name)", 0)
+                _ = lchflags("\(directory)/\(name)/link", 0)
+            }
+            try? filemanager.removeItem(atPath: directory)
+        }
+        let path = directory + "/flag"
+        let kinds: [(String, () throws -> Void)] = [
+            ("nothing", {}),
+            ("plain file", { _ = filemanager.createFile(atPath: path, contents: nil) }),
+            ("immutable symlink", { try makeImmutableLink(path) }),
+            ("directory holding an immutable symlink", {
+                try filemanager.createDirectory(atPath: path, withIntermediateDirectories: false)
+                try makeImmutableLink(path + "/link")
+            }),
+        ]
+        for (kind, create) in kinds {
+            try create()
+            #expect(removeFlagFile(path) && fileType(path) == nil, "\(kind)")
+        }
+    }
+}
+
 struct pathIsDirectoryTests {
     @Test func directoryReturnsTrue() throws {
         let testDirectoryPath = try #require(

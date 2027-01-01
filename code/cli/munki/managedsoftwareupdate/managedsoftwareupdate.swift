@@ -174,8 +174,8 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             // delete any triggerfile that isn't checkandinstallatstartup
             // so it's not hanging around at the next logout or restart
             for triggerfile in [INSTALLATSTARTUPFLAG, INSTALLATLOGOUTFLAG] {
-                if pathExists(triggerfile) {
-                    try? FileManager.default.removeItem(atPath: triggerfile)
+                if !removeFlagFile(triggerfile) {
+                    display.error("Could not remove \(triggerfile)")
                 }
             }
 
@@ -190,13 +190,16 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             let launchdtriggerfile = "/private/tmp/.com.googlecode.munki.managedinstall.launchd"
             if pathExists(launchdtriggerfile) {
                 munkiLog("managedsoftwareupdate run triggered by \(launchdtriggerfile)")
-                if let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
+                if pathIsRegularFile(launchdtriggerfile),
+                   let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
                    let launchOSInstaller = launchOptions["LaunchStagedOSInstaller"] as? Bool
                 {
                     otherOptions.launchosinstaller = launchOSInstaller
                 }
                 // remove it so we aren't automatically relaunched
-                try? FileManager.default.removeItem(atPath: launchdtriggerfile)
+                if !removeFlagFile(launchdtriggerfile) {
+                    display.error("Could not remove \(launchdtriggerfile)")
+                }
             }
             runtype = "installwithnologout"
             otherOptions.munkistatusoutput = true
@@ -209,13 +212,16 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             let launchdtriggerfile = "/private/tmp/.com.googlecode.munki.updatecheck.launchd"
             if pathExists(launchdtriggerfile) {
                 munkiLog("managedsoftwareupdate run triggered by \(launchdtriggerfile)")
-                if let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
+                if pathIsRegularFile(launchdtriggerfile),
+                   let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
                    let suppressAppleCheck = launchOptions["SuppressAppleUpdateCheck"] as? Bool
                 {
                     commonOptions.munkiPkgsOnly = suppressAppleCheck
                 }
                 // remove it so we aren't automatically relaunched
-                try? FileManager.default.removeItem(atPath: launchdtriggerfile)
+                if !removeFlagFile(launchdtriggerfile) {
+                    display.error("Could not remove \(launchdtriggerfile)")
+                }
             }
             runtype = "manualcheck"
             otherOptions.munkistatusoutput = true

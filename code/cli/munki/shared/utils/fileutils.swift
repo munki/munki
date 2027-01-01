@@ -50,6 +50,24 @@ func pathIsSymlink(_ path: String) -> Bool {
     return false
 }
 
+/// Returns the uid of the owner of the item at path. Does not follow symlinks.
+func ownerID(_ path: String) -> Int? {
+    return (try? FileManager.default.attributesOfItem(atPath: path))?[.ownerAccountID] as? Int
+}
+
+/// Removes a flag or trigger file from a directory other users can write to.
+/// Returns true if nothing is left at path.
+func removeFlagFile(_ path: String) -> Bool {
+    // FileManager can't remove a symlink that has the user immutable flag
+    _ = lchflags(path, 0)
+    try? FileManager.default.removeItem(atPath: path)
+    if fileType(path) != nil {
+        // a directory can hold items we can't remove; get it off the watched path
+        _ = rename(path, "\(path).\(UUID().uuidString)")
+    }
+    return fileType(path) == nil
+}
+
 /// Returns true if path is a directory; follows symlinks if followSymlinks=true
 func pathIsDirectory(_ path: String, followSymlinks: Bool = false) -> Bool {
     if let fileType = fileType(path) {
