@@ -158,6 +158,10 @@ func doCleanupTasks(runType: String) async {
     }
     if let dirContents = try? FileManager.default.contentsOfDirectory(atPath: cleanupdir) {
         for itemName in dirContents {
+            if itemName.hasSuffix(".disabled") {
+                // we disabled this script earlier because it timed out
+                continue
+            }
             let fullPath = (cleanupdir as NSString).appendingPathComponent(itemName)
             if pathIsExecutableFile(fullPath) {
                 let outcome = await runMunkiDirScript(fullPath, taskName: "cleanup", runType: runType)
