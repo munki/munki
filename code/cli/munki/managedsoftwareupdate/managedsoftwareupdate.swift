@@ -291,6 +291,8 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
                 return updateCheckResult
             } catch {
                 display.error("Error during updatecheck: \(error.localizedDescription)")
+                // record the failure, as we do for a check that reports its own errors
+                recordUpdateCheckResult(.finishedWithErrors)
                 return .finishedWithErrors
             }
         }
