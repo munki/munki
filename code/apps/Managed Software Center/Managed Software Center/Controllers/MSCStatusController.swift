@@ -210,7 +210,9 @@ class MSCStatusController: NSObject {
             "Software installed or removed requires a restart. You will have a chance to save open documents.",
             comment:"Restart Required alert detail")
         alert.addButton(withTitle: MSCLocalizedString("Restart", comment:"Restart button title"))
-        alert.beginSheetModal(for: statusWindowController.window!) { (_) in
+        alert.beginSheetModal(for: statusWindowController.window!) { (response) in
+            // the sheet can also end because something called endSheet on it
+            guard response == .alertFirstButtonReturn else { return }
             msc_log("MSC", "restart_confirmed")
             self._status_restartAlertDismissed = true
             restartNow()
