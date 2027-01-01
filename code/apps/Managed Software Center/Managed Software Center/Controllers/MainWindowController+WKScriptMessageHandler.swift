@@ -14,6 +14,15 @@ extension MainWindowController: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         // react to messages set to us by JavaScript
         print("Got message from JavaScript: \(message.name)")
+        // Only pages MSC generated may use the bridge, not a web page or a frame
+        guard message.frameInfo.isMainFrame,
+              let sender = message.frameInfo.request.url, sender.isFileURL,
+              sender.standardizedFileURL.path.hasPrefix(
+                  URL(fileURLWithPath: htmlDir).standardizedFileURL.path + "/")
+        else {
+            msc_debug_log("Ignored \(message.name) message from \(message.frameInfo.request.url?.absoluteString ?? "an unknown page")")
+            return
+        }
         if message.name == "installButtonClicked" {
             installButtonClicked()
         }
