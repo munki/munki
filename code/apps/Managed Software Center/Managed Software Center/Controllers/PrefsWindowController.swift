@@ -3,7 +3,7 @@
 //  Managed Software Center
 //
 //  Created by Greg Neagle on 5/5/26.
-//  Copyright © 2026 The Munki Project. All rights reserved.
+//  Copyright © 2026-2027 The Munki Project. All rights reserved.
 //
 
 import Cocoa
