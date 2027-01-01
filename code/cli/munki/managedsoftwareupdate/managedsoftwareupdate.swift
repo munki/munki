@@ -339,6 +339,11 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
     /// Does an Apple update check if appropriate
     private func doAppleUpdateCheckIfAppropriate(appleUpdatesOnly: Bool) -> Int {
         if shouldDoAppleUpdates(appleUpdatesOnly: appleUpdatesOnly) {
+            if commonOptions.installOnly {
+                // we're not checking this run; just report what an earlier check already found.
+                // (Asking Apple again can be slow, and if it fails we'd discard the existing info.)
+                return getAppleUpdateCount()
+            }
             let filterMajorOSUpdates = !(boolPref("AppleSoftwareUpdatesIncludeMajorOSUpdates") ?? false)
             return findAndRecordAvailableAppleUpdates(
                 shouldFilterMajorOSUpdates: filterMajorOSUpdates
