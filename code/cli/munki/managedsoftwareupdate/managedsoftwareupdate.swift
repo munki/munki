@@ -297,7 +297,23 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
         return nil
     }
 
+    /// Do the options and preferences say we want Apple updates this run?
+    /// This has no side effects and doesn't look at the Munki items to be installed,
+    /// so it's safe to use before the Munki update check has been done.
+    private func wantsAppleUpdates(appleUpdatesOnly: Bool) -> Bool {
+        if appleUpdatesOnly {
+            return true
+        }
+        if commonOptions.munkiPkgsOnly {
+            return false
+        }
+        return boolPref("InstallAppleSoftwareUpdates") ?? false
+    }
+
     /// Should we look for Apple updates this run?
+    /// Call this after the Munki update check: it looks at the items Munki is going to install,
+    /// and has side effects (logging, and clearing existing Apple update info) if it decides
+    /// to skip Apple updates because of them.
     private func shouldDoAppleUpdates(appleUpdatesOnly: Bool) -> Bool {
         if appleUpdatesOnly {
             // admin told us to do them
@@ -317,7 +333,7 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             return false
         }
         // check the normal preferences
-        return boolPref("InstallAppleSoftwareUpdates") ?? false
+        return wantsAppleUpdates(appleUpdatesOnly: appleUpdatesOnly)
     }
 
     /// Does an Apple update check if appropriate
@@ -585,10 +601,13 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             print("NOTE: managedsoftwareupdate is configured to process Apple Software Updates only.")
         }
 
-        // trigger a background Apple softwareupdate check if appropriate
+        // trigger a background Apple softwareupdate check if appropriate.
+        // (We haven't done the Munki update check yet, so we can't know if the Munki items
+        // contain Apple items; wantsAppleUpdates only looks at options and preferences.)
         if osMajorVersion() > 14,
            ["custom", "manualcheck"].contains(runtype),
-           shouldDoAppleUpdates(appleUpdatesOnly: appleupdatesonly)
+           !commonOptions.installOnly,
+           wantsAppleUpdates(appleUpdatesOnly: appleupdatesonly)
         {
             triggerSUBackgroundCheck(forceScan: true)
         }
