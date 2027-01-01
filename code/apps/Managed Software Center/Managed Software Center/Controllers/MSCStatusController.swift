@@ -239,7 +239,7 @@ class MSCStatusController: NSObject {
 
     func setMessage(_ text: String) {
         // Display main status message
-        var messageText = MSCLocalizedRuntimeString(text)
+        var messageText = escapeHTML(MSCLocalizedRuntimeString(text))
         _status_message = messageText
         if messageText.isEmpty {
             messageText = "&nbsp;"
@@ -249,7 +249,7 @@ class MSCStatusController: NSObject {
     
     func setDetail(_ text: String) {
         // Display status detail
-        var detailText = MSCLocalizedRuntimeString(text)
+        var detailText = escapeHTML(MSCLocalizedRuntimeString(text))
         _status_detail = detailText
         if detailText.isEmpty {
             detailText = "&nbsp;"
