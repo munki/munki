@@ -1,5 +1,9 @@
 //
 //  BlurredBackgroundController.swift
+//  MunkiStatus
+//
+//  Created by Greg Neagle on 6/??/24.
+//  Copyright © 2024-2027 The Munki Project. All rights reserved.
 //
 //  Heavily based on code by Bart Reardon in CocoaDialog
 //

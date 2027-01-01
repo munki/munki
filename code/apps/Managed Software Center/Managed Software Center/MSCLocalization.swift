@@ -2,7 +2,7 @@
 //  MSCLocalization.swift
 //  Managed Software Center
 //
-//  Copyright © 2026 The Munki Project. All rights reserved.
+//  Copyright © 2026-2027 The Munki Project. All rights reserved.
 //
 
 import Foundation

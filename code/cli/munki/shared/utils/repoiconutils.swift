@@ -3,7 +3,7 @@
 //  munki
 //
 //  Created by Greg Neagle on 12/21/26.
-//  Copyright 2026 The Munki Project. All rights reserved.
+//  Copyright 2026-2027 The Munki Project. All rights reserved.
 //
 //  Licensed under the Apache License, Version 2.0 (the "License");
 //  you may not use this file except in compliance with the License.
