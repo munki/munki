@@ -3,7 +3,7 @@
 //  munki
 //
 //  Created by Greg Neagle on 6/24/24.
-//  Copyright 2024-2026 The Munki Project. All rights reserved.
+//  Copyright 2024-2027 The Munki Project. All rights reserved.
 //
 //  Licensed under the Apache License, Version 2.0 (the "License");
 //  you may not use this file except in compliance with the License.
@@ -593,7 +593,7 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
         if DisplayOptions.verbose > 0 {
             print("Managed Software Update Tool")
             print("Version \(getVersion())")
-            print("Copyright 2010-2026 The Munki Project")
+            print("Copyright 2010-2027 The Munki Project")
             print("https://github.com/munki/munki\n")
         }
         display.majorStatus("Starting...")
