@@ -319,13 +319,13 @@ func buildListPage(category: String = "",
         category = ""
     }
     if !category.isEmpty {
-        header = category
+        header = escapeHTML(category)
         page_name = "category-\(category).html"
     } else if !developer.isEmpty {
-        header = developer
+        header = escapeHTML(developer)
         page_name = "developer-\(developer).html"
     } else if !filter.isEmpty {
-        header = "Search results for \(filter)" //TO-DO: localize?
+        header = "Search results for \(escapeHTML(filter))" //TO-DO: localize?
         page_name = "filter-\(filter).html"
     }
     msc_debug_log("page name: \(page_name)")
@@ -356,9 +356,9 @@ func buildListPage(category: String = "",
     
     for item in Array(category_set).sorted() {
         if item == category {
-            categories_html += "<option selected>\(item)</option>\n"
+            categories_html += "<option selected>\(escapeHTML(item))</option>\n"
         } else {
-            categories_html += "<option>\(item)</option>\n"
+            categories_html += "<option>\(escapeHTML(item))</option>\n"
         }
     }
     
@@ -366,7 +366,7 @@ func buildListPage(category: String = "",
     var categories_html_list = ""
     for item in Array(category_set).sorted() {
         categories_html_list += (
-            "<li class=\"link\"><a href=\"munki://category-\(quote(item)).html\">\(item)</a></li>\n")
+            "<li class=\"link\"><a href=\"munki://category-\(quote(item)).html\">\(escapeHTML(item))</a></li>\n")
     }
     
     let item_hmtl = buildListPageItemsHTML(

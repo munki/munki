@@ -174,8 +174,8 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             // delete any triggerfile that isn't checkandinstallatstartup
             // so it's not hanging around at the next logout or restart
             for triggerfile in [INSTALLATSTARTUPFLAG, INSTALLATLOGOUTFLAG] {
-                if pathExists(triggerfile) {
-                    try? FileManager.default.removeItem(atPath: triggerfile)
+                if !removeFlagFile(triggerfile) {
+                    display.error("Could not remove \(triggerfile)")
                 }
             }
 
@@ -190,13 +190,16 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             let launchdtriggerfile = "/private/tmp/.com.googlecode.munki.managedinstall.launchd"
             if pathExists(launchdtriggerfile) {
                 munkiLog("managedsoftwareupdate run triggered by \(launchdtriggerfile)")
-                if let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
+                if pathIsRegularFile(launchdtriggerfile),
+                   let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
                    let launchOSInstaller = launchOptions["LaunchStagedOSInstaller"] as? Bool
                 {
                     otherOptions.launchosinstaller = launchOSInstaller
                 }
                 // remove it so we aren't automatically relaunched
-                try? FileManager.default.removeItem(atPath: launchdtriggerfile)
+                if !removeFlagFile(launchdtriggerfile) {
+                    display.error("Could not remove \(launchdtriggerfile)")
+                }
             }
             runtype = "installwithnologout"
             otherOptions.munkistatusoutput = true
@@ -209,13 +212,16 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             let launchdtriggerfile = "/private/tmp/.com.googlecode.munki.updatecheck.launchd"
             if pathExists(launchdtriggerfile) {
                 munkiLog("managedsoftwareupdate run triggered by \(launchdtriggerfile)")
-                if let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
+                if pathIsRegularFile(launchdtriggerfile),
+                   let launchOptions = (try? readPlist(fromFile: launchdtriggerfile)) as? PlistDict,
                    let suppressAppleCheck = launchOptions["SuppressAppleUpdateCheck"] as? Bool
                 {
                     commonOptions.munkiPkgsOnly = suppressAppleCheck
                 }
                 // remove it so we aren't automatically relaunched
-                try? FileManager.default.removeItem(atPath: launchdtriggerfile)
+                if !removeFlagFile(launchdtriggerfile) {
+                    display.error("Could not remove \(launchdtriggerfile)")
+                }
             }
             runtype = "manualcheck"
             otherOptions.munkistatusoutput = true
@@ -257,8 +263,10 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
     /// Tries to run a Munki preflight. If it exists and exits non-zero
     /// abort execution of the managedsoftwareupdate run
     private func runPreflight() async throws {
-        let result = await runPreOrPostScript(name: "preflight", runType: runtype)
-        if result == 0 {
+        let outcome = await runPreOrPostScript(name: "preflight", runType: runtype)
+        // only a preflight that ran and exited non-zero aborts the run. One that
+        // didn't run, or that timed out, doesn't stop us.
+        guard case let .exited(result) = outcome, result != 0 else {
             // Force a prefs refresh, in case preflight modified the prefs file.
             reloadPrefs()
             return
@@ -271,7 +279,9 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
         recordUpdateCheckResult(.checkDidntStart)
         // tell status app we're done sending status
         munkiStatusQuit()
-        throw ExitCode(EXIT_STATUS_PREFLIGHT_FAILURE)
+        TempDir.shared.cleanUp()
+        // exit with the preflight's own exit code so callers can tell why we didn't run
+        throw ExitCode(Int32(clamping: result))
     }
 
     /// Do our update check against the Munki repo
@@ -289,13 +299,31 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
                 return updateCheckResult
             } catch {
                 display.error("Error during updatecheck: \(error.localizedDescription)")
+                // record the failure, as we do for a check that reports its own errors
+                recordUpdateCheckResult(.finishedWithErrors)
                 return .finishedWithErrors
             }
         }
         return nil
     }
 
+    /// Do the options and preferences say we want Apple updates this run?
+    /// This has no side effects and doesn't look at the Munki items to be installed,
+    /// so it's safe to use before the Munki update check has been done.
+    private func wantsAppleUpdates(appleUpdatesOnly: Bool) -> Bool {
+        if appleUpdatesOnly {
+            return true
+        }
+        if commonOptions.munkiPkgsOnly {
+            return false
+        }
+        return boolPref("InstallAppleSoftwareUpdates") ?? false
+    }
+
     /// Should we look for Apple updates this run?
+    /// Call this after the Munki update check: it looks at the items Munki is going to install,
+    /// and has side effects (logging, and clearing existing Apple update info) if it decides
+    /// to skip Apple updates because of them.
     private func shouldDoAppleUpdates(appleUpdatesOnly: Bool) -> Bool {
         if appleUpdatesOnly {
             // admin told us to do them
@@ -315,12 +343,17 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             return false
         }
         // check the normal preferences
-        return boolPref("InstallAppleSoftwareUpdates") ?? false
+        return wantsAppleUpdates(appleUpdatesOnly: appleUpdatesOnly)
     }
 
     /// Does an Apple update check if appropriate
     private func doAppleUpdateCheckIfAppropriate(appleUpdatesOnly: Bool) -> Int {
         if shouldDoAppleUpdates(appleUpdatesOnly: appleUpdatesOnly) {
+            if commonOptions.installOnly {
+                // we're not checking this run; just report what an earlier check already found.
+                // (Asking Apple again can be slow, and if it fails we'd discard the existing info.)
+                return getAppleUpdateCount()
+            }
             let filterMajorOSUpdates = !(boolPref("AppleSoftwareUpdatesIncludeMajorOSUpdates") ?? false)
             return findAndRecordAvailableAppleUpdates(
                 shouldFilterMajorOSUpdates: filterMajorOSUpdates
@@ -584,10 +617,13 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
             print("NOTE: managedsoftwareupdate is configured to process Apple Software Updates only.")
         }
 
-        // trigger a background Apple softwareupdate check if appropriate
+        // trigger a background Apple softwareupdate check if appropriate.
+        // (We haven't done the Munki update check yet, so we can't know if the Munki items
+        // contain Apple items; wantsAppleUpdates only looks at options and preferences.)
         if osMajorVersion() > 14,
            ["custom", "manualcheck"].contains(runtype),
-           shouldDoAppleUpdates(appleUpdatesOnly: appleupdatesonly)
+           !commonOptions.installOnly,
+           wantsAppleUpdates(appleUpdatesOnly: appleupdatesonly)
         {
             triggerSUBackgroundCheck(forceScan: true)
         }
@@ -596,6 +632,12 @@ struct ManagedSoftwareUpdate: AsyncParsableCommand {
         appleUpdateCount = doAppleUpdateCheckIfAppropriate(
             appleUpdatesOnly: appleupdatesonly
         )
+        if appleupdatesonly, !commonOptions.installOnly {
+            // normally we record the result of checking for Munki updates,
+            // but if we are only doing Apple updates, we should record the
+            // result of the Apple updates check
+            recordUpdateCheckResult(appleUpdateCount > 0 ? .updatesAvailable : .noUpdatesAvailable)
+        }
         // display any available update info
         if updateCheckResult == .updatesAvailable {
             displayUpdateInfo()

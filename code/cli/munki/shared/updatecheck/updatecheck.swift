@@ -174,9 +174,26 @@ func processSelfServeManifest(mainManifest: PlistDict, mainManifestName: String,
             )
         }
     }
-    if let uninstalls = selfServeManifest["managed_uninstalls"] as? [String],
+    if var uninstalls = selfServeManifest["managed_uninstalls"] as? [String],
        !uninstalls.isEmpty
     {
+        // any local user can write this list, so only remove what this
+        // Mac's manifests offer as optional
+        let offeredNames = ["optional_installs", "optional_uninstalls"].flatMap {
+            installInfo[$0] as? [PlistDict] ?? []
+        }.compactMap {
+            $0["name"] as? String
+        }
+        // a managed install that failed in this run is not in
+        // processed_installs, so it can be listed as optional
+        let failedInstallNames = (installInfo["managed_installs"] as? [PlistDict] ?? []).filter {
+            $0["installed"] as? Bool == false && $0["installer_item"] == nil
+        }.compactMap {
+            $0["name"] as? String
+        }
+        uninstalls = uninstalls.filter {
+            offeredNames.contains($0) && !failedInstallNames.contains($0)
+        }
         for item in uninstalls {
             _ = await processRemoval(
                 item,

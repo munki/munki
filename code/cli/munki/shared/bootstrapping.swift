@@ -112,11 +112,7 @@ func setBootstrapMode() throws {
 /// Clear bootstrap mode
 func clearBootstrapMode() throws {
     resetFDEAutoLogin()
-    if pathExists(CHECKANDINSTALLATSTARTUPFLAG) {
-        do {
-            try FileManager.default.removeItem(atPath: CHECKANDINSTALLATSTARTUPFLAG)
-        } catch {
-            throw MunkiError("Could not remove bootstrapping flag file: \(error.localizedDescription)")
-        }
+    if !removeFlagFile(CHECKANDINSTALLATSTARTUPFLAG) {
+        throw MunkiError("Could not remove bootstrapping flag file")
     }
 }

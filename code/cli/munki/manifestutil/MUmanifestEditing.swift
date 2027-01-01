@@ -20,12 +20,25 @@
 import ArgumentParser
 import Foundation
 
+/// Returns the items in a manifest section that should be an array of strings.
+/// A missing section is treated as empty. If the section exists but is something else,
+/// reports that and returns nil so callers don't overwrite data they don't understand.
+func stringItems(in manifest: PlistDict, section: String, manifestName: String) -> [String]? {
+    guard let value = manifest[section] else {
+        return []
+    }
+    guard let items = value as? [String] else {
+        printStderr("\(section) of manifest \(manifestName) is not an array of strings. No changes made.")
+        return nil
+    }
+    return items
+}
+
 /// Adds an item to a section of a manifest
 func addManifestItem(repo: Repo, manifestName: String, section: String, item: String, addToTop: Bool = false) async -> Bool {
-    guard var manifest = await getManifest(repo: repo, name: manifestName) else {
+    guard var manifest = await getManifest(repo: repo, name: manifestName), var sectionItems = stringItems(in: manifest, section: section, manifestName: manifestName) else {
         return false
     }
-    var sectionItems = manifest[section] as? [String] ?? []
     if sectionItems.contains(item) {
         printStderr("'\(item)' is already in \(section) of manifest \(manifestName)")
         return false
@@ -45,10 +58,9 @@ func addManifestItem(repo: Repo, manifestName: String, section: String, item: St
 
 /// Remove item from section of manifest
 func removeManifestItem(repo: Repo, manifestName: String, section: String, item: String) async -> Bool {
-    guard var manifest = await getManifest(repo: repo, name: manifestName) else {
+    guard var manifest = await getManifest(repo: repo, name: manifestName), var sectionItems = stringItems(in: manifest, section: section, manifestName: manifestName) else {
         return false
     }
-    var sectionItems = manifest[section] as? [String] ?? []
     if let index = sectionItems.firstIndex(of: item) {
         sectionItems.remove(at: index)
         manifest[section] = sectionItems
@@ -56,6 +68,8 @@ func removeManifestItem(repo: Repo, manifestName: String, section: String, item:
             print("Removed '\(item)' from \(section) of manifest \(manifestName).")
             return true
         }
+        // saveManifest already reported the failure
+        return false
     }
     printStderr("'\(item)' is not in \(section) of manifest \(manifestName).")
     return false
@@ -117,7 +131,9 @@ func addPkg(repo: Repo, manifestName: String, pkgName: String, section: String =
     if let manifestCatalogs = manifest["catalogs"] as? [String],
        !manifestCatalogs.isEmpty
     {
-        let availablePkgNames = await getInstallerItemNames(repo: repo, catalogs: manifestCatalogs)
+        let availablePkgNames = await getInstallerItemNames(
+            repo: repo, catalogs: manifestCatalogs, includeUpdates: true
+        )
         if !availablePkgNames.contains(pkgName) {
             printStderr("WARNING: Item '\(pkgName)' is not available in any catalog of manifest \(manifestName)")
         }
@@ -127,17 +143,18 @@ func addPkg(repo: Repo, manifestName: String, pkgName: String, section: String =
 
 /// Moves an item from managed\_installs to managed\_uninstalls
 func moveInstallToUninstall(repo: Repo, manifestName: String, item: String) async -> Bool {
-    guard var manifest = await getManifest(repo: repo, name: manifestName) else {
+    guard var manifest = await getManifest(repo: repo, name: manifestName), var managedInstalls = stringItems(in: manifest, section: "managed_installs", manifestName: manifestName) else {
         return false
     }
-    var managedInstalls = manifest["managed_installs"] as? [String] ?? []
     if let index = managedInstalls.firstIndex(of: item) {
         managedInstalls.remove(at: index)
     } else {
         printStderr("Item '\(item)' not found in managed_installs of manifest \(manifestName). No changes made.")
         return false
     }
-    var managedUninstalls = manifest["managed_uninstalls"] as? [String] ?? []
+    guard var managedUninstalls = stringItems(in: manifest, section: "managed_uninstalls", manifestName: manifestName) else {
+        return false
+    }
     var managedUninstallsMessage = ""
     if managedUninstalls.contains(item) {
         managedUninstallsMessage = "Item '\(item)' is already in managed_uninstalls of manifest \(manifestName)."
@@ -196,8 +213,10 @@ extension ManifestUtil {
         var pkgName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await addPkg(repo: repo, manifestName: manifest, pkgName: pkgName, section: section)
+            let repo = try sharedRepo()
+            if await !addPkg(repo: repo, manifestName: manifest, pkgName: pkgName, section: section) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -224,8 +243,10 @@ extension ManifestUtil {
         var pkgName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await removeManifestItem(repo: repo, manifestName: manifest, section: section, item: pkgName)
+            let repo = try sharedRepo()
+            if await !removeManifestItem(repo: repo, manifestName: manifest, section: section, item: pkgName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -248,8 +269,10 @@ extension ManifestUtil {
         var pkgName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await moveInstallToUninstall(repo: repo, manifestName: manifest, item: pkgName)
+            let repo = try sharedRepo()
+            if await !moveInstallToUninstall(repo: repo, manifestName: manifest, item: pkgName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -272,8 +295,10 @@ extension ManifestUtil {
         var catalogName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await addCatalog(repo: repo, manifestName: manifest, catalogName: catalogName)
+            let repo = try sharedRepo()
+            if await !addCatalog(repo: repo, manifestName: manifest, catalogName: catalogName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -296,8 +321,10 @@ extension ManifestUtil {
         var catalogName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await removeManifestItem(repo: repo, manifestName: manifest, section: "catalogs", item: catalogName)
+            let repo = try sharedRepo()
+            if await !removeManifestItem(repo: repo, manifestName: manifest, section: "catalogs", item: catalogName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -320,8 +347,10 @@ extension ManifestUtil {
         var includedManifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await addIncludedManifest(repo: repo, manifestName: manifest, includedManifestName: includedManifestName)
+            let repo = try sharedRepo()
+            if await !addIncludedManifest(repo: repo, manifestName: manifest, includedManifestName: includedManifestName) {
+                throw ExitCode.failure
+            }
         }
     }
 }
@@ -344,8 +373,10 @@ extension ManifestUtil {
         var includedManifestName: String
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo else { return }
-            _ = await removeManifestItem(repo: repo, manifestName: manifest, section: "included_manifests", item: includedManifestName)
+            let repo = try sharedRepo()
+            if await !removeManifestItem(repo: repo, manifestName: manifest, section: "included_manifests", item: includedManifestName) {
+                throw ExitCode.failure
+            }
         }
     }
 }

@@ -92,29 +92,17 @@ class TabCompleter {
         }
     }
 
-    /// Return a list of potential completions for 'text'. Use the partialLine to guess context.
+    /// Return a list of potential completions for 'text'. Use partialLine (the line up to the cursor) to guess context.
     func completions(for text: String, partialLine: String) -> [String] {
         // split our partialLine into command and options/args
-        let tokens = tokenize(partialLine)
+        // (partialLine is the text before the cursor.) Figure out which token we're editing
+        let (tokens, editToken) = tokenizeForCompletion(partialLine)
         debugLog("Tokens: \(tokens)")
-        if tokens.isEmpty || tokens[0] == text {
+        if editToken == 0 {
             debugLog("We're completing the command")
             return commands.keys.filter {
                 $0.hasPrefix(text)
             }.sorted()
-        }
-        // figure out which token we're editing
-        var editToken = 0
-        debugLog("rl_point: \(rl_point), rl_end: \(rl_end)")
-        if rl_point == rl_end, text == "" {
-            editToken = tokens.count
-        } else {
-            for (i, token) in tokens.enumerated() {
-                if token == text {
-                    editToken = i
-                    break
-                }
-            }
         }
         let subcommand = tokens[0]
         debugLog("Subcommand: \(subcommand)")
@@ -201,8 +189,9 @@ func tabCompleter(_ text: UnsafePointer<CChar>?, _ state: Int32) -> UnsafeMutabl
     guard let text else { return nil }
     let textToComplete = String(cString: text)
     debugLog("textToComplete: \(textToComplete)")
-    let partialLine = get_rl_line_buffer()
-    debugLog("rl_end: \(rl_end)")
+    // only the text before the cursor matters for deciding what to complete
+    let partialLine = String(decoding: Array(get_rl_line_buffer().utf8.prefix(Int(rl_point))), as: UTF8.self)
+    debugLog("rl_point: \(rl_point), rl_end: \(rl_end)")
     debugLog("partialLine: \(partialLine)")
     let completions = TabCompleter.shared.completions(
         for: textToComplete,
@@ -285,9 +274,19 @@ extension ManifestUtil {
 
             // loop forever until the user signals they want to quit
             while true {
-                let commandLine = getInput(prompt: "> ") ?? ""
+                guard let commandLine = getInput(prompt: "> ") else {
+                    // end of input (Ctrl-D, closed pipe, dropped ssh session); quit
+                    print()
+                    return
+                }
 
-                var args = tokenize(commandLine)
+                var args: [String]
+                do {
+                    args = try tokenizeStrict(commandLine)
+                } catch {
+                    print("\(error)")
+                    continue
+                }
                 if args.isEmpty {
                     continue
                 }
@@ -310,10 +309,18 @@ extension ManifestUtil {
                     } else {
                         try command.run()
                     }
-                    if recacheManifestCmds.contains(commandString) {
+                    if commandString == "configure" {
+                        // the repo settings may have changed
+                        RepoConnection.shared.reconnect()
+                        await TabCompleter.shared.cache()
+                    } else if recacheManifestCmds.contains(commandString) {
                         await TabCompleter.shared.cache(manifestsOnly: true)
                     }
                 } catch {
+                    // an ExitCode just signals failure; the command already reported why
+                    if error is ExitCode {
+                        continue
+                    }
                     print(subcommand.fullMessage(for: error))
                 }
             }

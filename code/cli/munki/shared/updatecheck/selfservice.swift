@@ -26,39 +26,70 @@ func selfServiceManifestPath() -> String {
     return managedInstallsDir(subpath: "manifests/SelfServeManifest")
 }
 
-/// Promotes a user-writable plist from /Users/Shared into a root-owned location:
-/// validates it by reading, writes it to the system path, then removes the
-/// staging file. Includes a symlink guard, since the staging file is
-/// user-writable and a symlink there could point at things unprivileged users
-/// should not be able to read.
-func promoteUserWritablePlist(from userPath: String, to systemPath: String, label: String) {
-    if pathIsSymlink(userPath) {
-        // not allowed as it could link to things not normally
-        // readable by unprivileged users
-        try? FileManager.default.removeItem(atPath: userPath)
-        display.warning("Found symlink at \(userPath). Ignoring and removing.")
+/// Reads a file that any local user can replace at any moment. Returns nil unless it is a
+/// regular file whose only name is `path`, so neither a symlink nor a hard link to a file
+/// somewhere else. The checks are made on the open file, so it can't be swapped afterwards.
+private func readUserWritableFile(_ path: String) -> Data? {
+    let maxSize = 1_048_576
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    var opened = stat()
+    var named = stat()
+    guard fstat(fd, &opened) == 0,
+          (opened.st_mode & S_IFMT) == S_IFREG,
+          opened.st_size <= maxSize,
+          // one lstat says both that `path` is still the file we opened and that the file has
+          // no other name; a hard link to someone else's file always has a second one
+          lstat(path, &named) == 0,
+          named.st_dev == opened.st_dev,
+          named.st_ino == opened.st_ino,
+          named.st_nlink == 1
+    else {
+        return nil
     }
-    if !pathExists(userPath) {
+    return try? FileHandle(fileDescriptor: fd).read(upToCount: maxSize)
+}
+
+/// Returns the lists of names under `keys` if `data` is what Managed Software Center writes:
+/// an XML plist holding a dictionary in which each of `keys` that is present is a list of
+/// strings. Other keys are dropped.
+private func nameLists(in data: Data, keys: [String]) -> PlistDict? {
+    var format = PropertyListSerialization.PropertyListFormat.xml
+    guard let plist = try? PropertyListSerialization.propertyList(from: data, format: &format) as? PlistDict,
+          format == .xml
+    else {
+        return nil
+    }
+    var lists = PlistDict()
+    for key in keys {
+        guard let value = plist[key] else { continue }
+        guard let names = value as? [String] else { return nil }
+        lists[key] = names
+    }
+    return lists
+}
+
+/// Promotes a user-writable plist from /Users/Shared into a root-owned location,
+/// then removes the staging file. The result is readable by every user, so the
+/// staging file must be a plain file holding only lists of names under `keys`.
+func promoteUserWritablePlist(from userPath: String, to systemPath: String, keys: [String], label: String) {
+    if fileType(userPath) == nil {
         // nothing to do!
         return
     }
-    // read the user-generated file to ensure it's valid, then write it
-    // to the system location
+    guard let data = readUserWritableFile(userPath),
+          let promoted = nameLists(in: data, keys: keys)
+    else {
+        display.warning("Ignoring and removing \(userPath): it is not a regular file holding a valid \(label).")
+        unlink(userPath)
+        return
+    }
     do {
-        if let plist = try readPlist(fromFile: userPath) {
-            try writePlist(plist, toFile: systemPath)
-            try? FileManager.default.removeItem(atPath: userPath)
-        } else {
-            display.error("Could not read \(userPath): data was nil")
-            try? FileManager.default.removeItem(atPath: userPath)
-        }
-    } catch let PlistError.readError(description) {
-        display.error("Could not read \(userPath): \(description)")
-        try? FileManager.default.removeItem(atPath: userPath)
-    } catch let PlistError.writeError(description) {
-        display.error("Could not write \(systemPath): \(description)")
+        try writePlist(promoted, toFile: systemPath)
+        unlink(userPath)
     } catch {
-        display.error("Unexpected error reading or writing \(label): \(error.localizedDescription)")
+        display.error("Could not write \(systemPath): \(error.localizedDescription)")
     }
 }
 
@@ -67,6 +98,7 @@ func updateSelfServeManifest() {
     promoteUserWritablePlist(
         from: "/Users/Shared/.SelfServeManifest",
         to: selfServiceManifestPath(),
+        keys: ["managed_installs", "managed_uninstalls", "default_installs"],
         label: "SelfServeManifest"
     )
 }
@@ -87,6 +119,7 @@ func updateLowDataOverrides() {
     promoteUserWritablePlist(
         from: "/Users/Shared/.low_data_overrides.plist",
         to: lowDataOverridesPath(),
+        keys: ["items"],
         label: "low-data overrides"
     )
 }

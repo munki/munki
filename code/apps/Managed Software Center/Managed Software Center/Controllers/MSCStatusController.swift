@@ -210,7 +210,9 @@ class MSCStatusController: NSObject {
             "Software installed or removed requires a restart. You will have a chance to save open documents.",
             comment:"Restart Required alert detail")
         alert.addButton(withTitle: MSCLocalizedString("Restart", comment:"Restart button title"))
-        alert.beginSheetModal(for: statusWindowController.window!) { (_) in
+        alert.beginSheetModal(for: statusWindowController.window!) { (response) in
+            // the sheet can also end because something called endSheet on it
+            guard response == .alertFirstButtonReturn else { return }
             msc_log("MSC", "restart_confirmed")
             self._status_restartAlertDismissed = true
             restartNow()
@@ -239,7 +241,7 @@ class MSCStatusController: NSObject {
 
     func setMessage(_ text: String) {
         // Display main status message
-        var messageText = MSCLocalizedRuntimeString(text)
+        var messageText = escapeHTML(MSCLocalizedRuntimeString(text))
         _status_message = messageText
         if messageText.isEmpty {
             messageText = "&nbsp;"
@@ -249,7 +251,7 @@ class MSCStatusController: NSObject {
     
     func setDetail(_ text: String) {
         // Display status detail
-        var detailText = MSCLocalizedRuntimeString(text)
+        var detailText = escapeHTML(MSCLocalizedRuntimeString(text))
         _status_detail = detailText
         if detailText.isEmpty {
             detailText = "&nbsp;"

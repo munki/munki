@@ -71,6 +71,11 @@ struct MunkiImportOptions: ParsableArguments {
         {
             self.subdirectory = String(subdirectory.dropFirst())
         }
+        if let subdirectory,
+           let reason = invalidSubdirectoryReason(subdirectory)
+        {
+            throw ValidationError(reason)
+        }
 
         // Validate iconPath if set
         if let iconPath {

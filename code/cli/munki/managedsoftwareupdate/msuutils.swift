@@ -55,16 +55,26 @@ func initMunkiDirs() -> Bool {
     return success
 }
 
+/// What happened when we tried to run one of our external scripts
+enum ScriptOutcome: Equatable {
+    /// the script ran to completion and exited with this status
+    case exited(Int)
+    /// the script wasn't run (it doesn't exist, has unsafe permissions, couldn't be launched, ...)
+    case didNotRun
+    /// the script ran for longer than MSU_SCRIPT_TIMEOUT_SECS and was terminated
+    case timedOut
+}
+
 /// Run an external script. Do not run if the permissions on the external
 /// script file are weaker than the current executable.
-func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) async -> Int {
+func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) async -> ScriptOutcome {
     if !pathExists(scriptPath) {
-        return 0
+        return .didNotRun
     }
     display.minorStatus("Performing \(taskName) tasks...")
     do {
         let result = try await runExternalScript(
-            scriptPath, arguments: [runType]
+            scriptPath, arguments: [runType], timeout: MSU_SCRIPT_TIMEOUT_SECS
         )
         if result.exitcode != 0 {
             display.info("\(scriptPath) return code: \(result.exitcode)")
@@ -89,22 +99,52 @@ func runMunkiDirScript(_ scriptPath: String, taskName: String, runType: String) 
                 display.info("    \(line)")
             }
         }
-        return result.exitcode
+        return .exited(result.exitcode)
     } catch ExternalScriptError.notFound {
         // not required, so pass
+    } catch ProcessError.timeout {
+        // don't let a hung script stop us from doing our job
+        display.warning("\(scriptPath) did not finish within \(MSU_SCRIPT_TIMEOUT_SECS) seconds and was terminated. Continuing.")
+        return .timedOut
     } catch let ProcessError.error(description) {
         display.warning(description)
     } catch {
         display.warning("Unexpected error when attempting to run \(scriptPath): \(error.localizedDescription)")
     }
-    return 0
+    return .didNotRun
 }
 
 /// Helper to specifically run Munki preflight or postflight scripts
-func runPreOrPostScript(name: String, runType: String) async -> Int {
+func runPreOrPostScript(name: String, runType: String) async -> ScriptOutcome {
     // check the same directory where managedsoftwareupdate lives
     let scriptPath = currentExecutableDir(appendingPathComponent: name)
     return await runMunkiDirScript(scriptPath, taskName: name, runType: runType)
+}
+
+/// Disables a script so it won't be run again, but leaves it in place for an admin to investigate:
+/// removes its execute permissions and renames it with a ".disabled" extension.
+func disableScript(_ scriptPath: String) {
+    let fileManager = FileManager.default
+    do {
+        let attributes = try fileManager.attributesOfItem(atPath: scriptPath)
+        if let permissions = attributes[.posixPermissions] as? Int {
+            try fileManager.setAttributes(
+                [.posixPermissions: permissions & ~0o111], ofItemAtPath: scriptPath
+            )
+        }
+    } catch {
+        display.warning("Could not remove execute permissions from \(scriptPath): \(error.localizedDescription)")
+    }
+    let disabledPath = scriptPath + ".disabled"
+    if pathExists(disabledPath) {
+        try? fileManager.removeItem(atPath: disabledPath)
+    }
+    do {
+        try fileManager.moveItem(atPath: scriptPath, toPath: disabledPath)
+        display.warning("Disabled \(scriptPath) because it timed out. It was renamed to \(disabledPath) and will not be run again.")
+    } catch {
+        display.warning("Could not rename \(scriptPath) to \(disabledPath): \(error.localizedDescription)")
+    }
 }
 
 /// If there are executables inside the cleanup directory,
@@ -118,11 +158,23 @@ func doCleanupTasks(runType: String) async {
     }
     if let dirContents = try? FileManager.default.contentsOfDirectory(atPath: cleanupdir) {
         for itemName in dirContents {
+            if itemName.hasSuffix(".disabled") {
+                // we disabled this script earlier because it timed out
+                continue
+            }
             let fullPath = (cleanupdir as NSString).appendingPathComponent(itemName)
             if pathIsExecutableFile(fullPath) {
-                let result = await runMunkiDirScript(fullPath, taskName: "cleanup", runType: runType)
-                if result == 0 {
+                let outcome = await runMunkiDirScript(fullPath, taskName: "cleanup", runType: runType)
+                switch outcome {
+                case .exited(0):
+                    // the script ran and succeeded; we're done with it
                     try? FileManager.default.removeItem(atPath: fullPath)
+                case .timedOut:
+                    // don't try to run a script that hangs on every run, but leave it for the admin
+                    disableScript(fullPath)
+                default:
+                    // the script failed or couldn't be run; leave it to be tried again
+                    break
                 }
             }
         }
@@ -185,7 +237,7 @@ func recordUpdateCheckResult(_ result: UpdateCheckResult) {
     setPref("LastCheckResult", result.rawValue)
 }
 
-/// If this run recorded no errors, store its end time as LastRunWithNoErrors.
+/// If this run recorded no errors and was not stopped, store its end time as LastRunWithNoErrors.
 /// The value is kept as a preference so it persists across runs, and is
 /// also included in the report so that reporting tools can tell when
 /// Munki last completed a run without errors, even if the current run
@@ -193,7 +245,7 @@ func recordUpdateCheckResult(_ result: UpdateCheckResult) {
 /// runs inherit the Errors from the preceding check run's report.
 func recordLastRunWithNoErrors(endTime: Date) {
     let errors = Report.shared.retrieve(key: "Errors") as? [String] ?? []
-    if errors.isEmpty {
+    if errors.isEmpty, !stopRequested() {
         setPref("LastRunWithNoErrors", endTime)
     }
     if let lastRunWithNoErrors = datePref("LastRunWithNoErrors") {
@@ -433,11 +485,18 @@ func doRestart(shutdown: Bool = false) {
         // We actually should almost never get here; generally Munki knows
         // a restart is needed before even starting the updates and forces
         // a logout before applying the updates
-        display.info("Notifying currently logged-in user to restart.")
+        if shutdown {
+            // The alert in Managed Software Center/MunkiStatus can currently only ask for a restart
+            // In practice, I have not seen any update ask for a _shutdown_ instead of a _restart_
+            // in many years, so this may not be important to distinguish any longer
+            display.info("Notifying currently logged-in user. (A shut down is needed, but the alert can only ask for a restart.)")
+        } else {
+            display.info("Notifying currently logged-in user to restart.")
+        }
         munkiStatusActivate()
         munkiStatusRestartAlert()
     } else {
-        print("Please restart immediately.")
+        print(shutdown ? "Please shut down immediately." : "Please restart immediately.")
     }
 }
 

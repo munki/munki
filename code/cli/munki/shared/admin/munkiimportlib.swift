@@ -50,14 +50,15 @@ func copyInstallerItemToRepo(_ repo: Repo, itempath: String, version: String, su
             return destIdentifier
         }
     }
-    let name = (itemName as NSString).deletingPathExtension
+    var name = (itemName as NSString).deletingPathExtension
     var ext = (itemName as NSString).pathExtension
     if !ext.isEmpty {
         ext = "." + ext
     }
     if !version.isEmpty, !name.hasSuffix(version) {
         // add the version number to the end of the filename
-        itemName = "\(name)-\(version)\(ext)"
+        name = "\(name)-\(version)"
+        itemName = "\(name)\(ext)"
         destIdentifier = (destPath as NSString).appendingPathComponent(itemName)
     }
     do {
@@ -84,15 +85,21 @@ func copyInstallerItemToRepo(_ repo: Repo, itempath: String, version: String, su
     }
 }
 
+/// Returns the configured pkginfo file extension, with a leading "." (or empty if none is configured)
+func pkginfoFileExtension() -> String {
+    var pkginfoExt = adminPref("pkginfo_extension") as? String ?? ""
+    if !pkginfoExt.isEmpty, !pkginfoExt.hasPrefix(".") {
+        pkginfoExt = "." + pkginfoExt
+    }
+    return pkginfoExt
+}
+
 /// Saves pkginfo to <munki_repo>/pkgsinfo/subdirectory
 /// Can throw PlistError.writeError, RepoError, or RepoCopyError
 func copyPkgInfoToRepo(_ repo: Repo, pkginfo: PlistDict, subdirectory: String = "") async throws -> String {
     let pkginfoData = try plistToData(pkginfo)
     let destinationPath = ("pkgsinfo" as NSString).appendingPathComponent(subdirectory)
-    var pkginfoExt = adminPref("pkginfo_extension") as? String ?? ""
-    if !pkginfoExt.isEmpty, !pkginfoExt.hasPrefix(".") {
-        pkginfoExt = "." + pkginfoExt
-    }
+    let pkginfoExt = pkginfoFileExtension()
     var arch = getSingleArch(pkginfo)
     if !arch.isEmpty {
         arch = "-" + arch
@@ -396,31 +403,36 @@ func convertAndInstallIcon(_ repo: Repo, name: String, iconPath: String) async t
     throw MunkiError("Could not create icon \(pngName) in repo: failed to convert icon to png")
 }
 
-/// Generates a product icon from a startosinstall item
-/// and uploads to the repo. Returns repo identifier for icon
-func generatePNGFromStartOSInstallItem(_ repo: Repo, installerDMG: String, itemname: String) async throws -> String {
+/// Mounts a disk image, wrapping any mount error so the caller can tell it was a mount problem
+private func mountInstallerDMG(_ dmgPath: String) throws -> String {
     do {
-        let mountpoint = try mountdmg(installerDMG)
-        defer {
-            do {
-                try unmountdmg(mountpoint)
-            } catch {
-                printStderr(error.localizedDescription)
-            }
-        }
-        if let appPath = findInstallMacOSApp(mountpoint),
-           let iconPath = findIconForApp(appPath)
-        {
-            return try await convertAndInstallIcon(
-                repo, name: itemname, iconPath: iconPath
-            )
-        }
-        throw MunkiError("Unexpected error generating PNG from installer dmg")
+        return try mountdmg(dmgPath)
     } catch let error as MunkiError {
         throw MunkiError("Could not mount installer dmg: \(error.description)")
     } catch {
-        throw MunkiError("Unexpected error generating PNG from app on disk image: \(error)")
+        throw MunkiError("Unexpected error mounting installer dmg: \(error)")
     }
+}
+
+/// Generates a product icon from a startosinstall item
+/// and uploads to the repo. Returns repo identifier for icon
+func generatePNGFromStartOSInstallItem(_ repo: Repo, installerDMG: String, itemname: String) async throws -> String {
+    let mountpoint = try mountInstallerDMG(installerDMG)
+    defer {
+        do {
+            try unmountdmg(mountpoint)
+        } catch {
+            printStderr(error.localizedDescription)
+        }
+    }
+    if let appPath = findInstallMacOSApp(mountpoint),
+       let iconPath = findIconForApp(appPath)
+    {
+        return try await convertAndInstallIcon(
+            repo, name: itemname, iconPath: iconPath
+        )
+    }
+    throw MunkiError("Could not find an Install macOS app with an icon on the installer dmg")
 }
 
 /// Generates a product icon from a copy_from_dmg item
@@ -429,43 +441,37 @@ func generatePNGFromDMGitem(_ repo: Repo, dmgPath: String, pkginfo: PlistDict) a
     guard let itemname = pkginfo["name"] as? String else {
         throw MunkiError("pkginfo is missing 'name'")
     }
-    do {
-        let mountpoint = try mountdmg(dmgPath)
-        defer {
-            do {
-                try unmountdmg(mountpoint)
-            } catch {
-                printStderr(error.localizedDescription)
-            }
+    let mountpoint = try mountInstallerDMG(dmgPath)
+    defer {
+        do {
+            try unmountdmg(mountpoint)
+        } catch {
+            printStderr(error.localizedDescription)
         }
-        if let itemsToCopy = pkginfo["items_to_copy"] as? [PlistDict] {
-            for copyItem in itemsToCopy {
-                guard let sourceItem = copyItem["source_item"] as? String else { continue }
-                let sourcePath = (mountpoint as NSString).appendingPathComponent(sourceItem)
-                if sourceItem.hasSuffix(".app") {
-                    // direct app — use it
-                    if let iconPath = findIconForApp(sourcePath) {
+    }
+    if let itemsToCopy = pkginfo["items_to_copy"] as? [PlistDict] {
+        for copyItem in itemsToCopy {
+            guard let sourceItem = copyItem["source_item"] as? String else { continue }
+            let sourcePath = (mountpoint as NSString).appendingPathComponent(sourceItem)
+            if sourceItem.hasSuffix(".app") {
+                // direct app — use it
+                if let iconPath = findIconForApp(sourcePath) {
+                    return try await convertAndInstallIcon(repo, name: itemname, iconPath: iconPath)
+                }
+            } else if pathIsDirectory(sourcePath), !isApplication(sourcePath) {
+                // folder containing apps — use icon from first app found
+                let apps = applicationsInDirectory(sourcePath)
+                for appName in apps {
+                    let appPath = (sourcePath as NSString).appendingPathComponent(appName)
+                    if let iconPath = findIconForApp(appPath) {
                         return try await convertAndInstallIcon(repo, name: itemname, iconPath: iconPath)
-                    }
-                } else if pathIsDirectory(sourcePath), !isApplication(sourcePath) {
-                    // folder containing apps — use icon from first app found
-                    let apps = applicationsInDirectory(sourcePath)
-                    for appName in apps {
-                        let appPath = (sourcePath as NSString).appendingPathComponent(appName)
-                        if let iconPath = findIconForApp(appPath) {
-                            return try await convertAndInstallIcon(repo, name: itemname, iconPath: iconPath)
-                        }
                     }
                 }
             }
         }
-        // it's not an error if nothing we copy is an app
-        return ""
-    } catch let error as MunkiError {
-        throw MunkiError("Could not mount installer dmg: \(error.description)")
-    } catch {
-        throw MunkiError("Unexpected error generating PNG from app on disk image: \(error)")
     }
+    // it's not an error if nothing we copy is an app
+    return ""
 }
 
 /// Generates a product icon (or candidate icons) from an installer pkg
@@ -537,39 +543,6 @@ func generatePNGsFromPkg(_ repo: Repo, itemPath: String, pkginfo: PlistDict, imp
     return importedPaths
 }
 
-/// Saves a product icon to the repo. Returns repo path.
-func copyIconToRepo(_ repo: Repo, iconPath: String) async throws -> String {
-    let destPath = "icons"
-    let iconName = (iconPath as NSString).lastPathComponent
-    let repoIdentifier = (destPath as NSString).appendingPathComponent(iconName)
-    do {
-        let iconList = try await listItemsOfKind(repo, "icon")
-        if iconList.contains(repoIdentifier) {
-            // need to first remove existing icon
-            do {
-                try await repo.delete(repoIdentifier)
-            } catch let error as MunkiError {
-                throw MunkiError("Could not delete existing icon in repo: \(error.description)")
-            } catch {
-                throw MunkiError("Could not delete existing icon in repo: \(error)")
-            }
-        }
-    } catch let error as MunkiError {
-        throw MunkiError("Could not get list of icons on repo: \(error.description)")
-    } catch {
-        throw MunkiError("Could not get list of icons on repo: \(error)")
-    }
-    print("Copying \(iconName) to \(repoIdentifier)...")
-    do {
-        try await repo.put(repoIdentifier, fromFile: iconPath)
-        return repoIdentifier
-    } catch let error as MunkiError {
-        throw MunkiError("Could not copy icon to repo: \(error.description)")
-    } catch {
-        throw MunkiError("Could not copy icon to repo: \(error)")
-    }
-}
-
 /// Extracts an icon (or icons) from an installer item, converts to png, and
 /// copies to repo. Returns repo path to imported icon(s)
 func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict, importMultiple: Bool = true) async throws -> [String] {
@@ -594,8 +567,36 @@ func extractAndCopyIcon(_ repo: Repo, installerItem: String, pkginfo: PlistDict,
     return [String]()
 }
 
-/// Prompts the user for a subdirectory for the pkg and pkginfo
-func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> String {
+/// Returns a description of the problem if `subdirectory` can't be used as a subdirectory of
+/// the repo's pkgs and pkgsinfo directories (absolute paths, or "." or ".." components,
+/// could refer to locations outside them); returns nil if it's fine.
+func invalidSubdirectoryReason(_ subdirectory: String) -> String? {
+    let components = subdirectory.split(separator: "/", omittingEmptySubsequences: false)
+    if subdirectory.hasPrefix("/") || components.contains(where: { $0 == "." || $0 == ".." }) {
+        return "Invalid subdirectory '\(subdirectory)': it must be a relative path without '.' or '..' components"
+    }
+    return nil
+}
+
+/// Returns a description of the problem if the pkginfo's name or version can't be used to
+/// build repo file names; returns nil if they're fine.
+func invalidPkginfoNameOrVersionReason(_ pkginfo: PlistDict) -> String? {
+    for key in ["name", "version"] {
+        guard let value = pkginfo[key] as? String,
+              !value.trimmingCharacters(in: .whitespaces).isEmpty
+        else {
+            return "pkginfo is missing a value for '\(key)'"
+        }
+        if value.contains("/") {
+            return "pkginfo '\(key)' (\(value)) can't contain '/'"
+        }
+    }
+    return nil
+}
+
+/// Prompts the user for a subdirectory for the pkg and pkginfo.
+/// Returns nil if input ends (EOF) before the user has chosen one.
+func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> String? {
     var existingSubdirs: Set<String> = []
     let pkgsinfoList = await (try? repo.list("pkgsinfo")) ?? [String]()
     for item in pkgsinfoList {
@@ -603,30 +604,48 @@ func promptForSubdirectory(_ repo: Repo, _ subdirectory: String?) async -> Strin
     }
 
     while true {
-        if let selectedDir = getInput(prompt: "Upload item to subdirectory: ", defaultText: subdirectory) {
-            if existingSubdirs.contains(selectedDir) {
-                return selectedDir
-            } else {
-                print("pkgsinfo/\(selectedDir) does not exist or is empty. Use this directory? [y/N] ", terminator: "")
-                if let answer = readLine(),
-                   answer.lowercased().hasPrefix("y")
-                {
-                    return selectedDir
-                }
-            }
+        guard var selectedDir = getInput(prompt: "Upload item to subdirectory: ", defaultText: subdirectory) else {
+            // end of input
+            return nil
+        }
+        // fix in case the user accidentally starts the subdirectory with a slash
+        if selectedDir.hasPrefix("/") {
+            selectedDir.removeFirst()
+        }
+        if let reason = invalidSubdirectoryReason(selectedDir) {
+            printStderr(reason)
+            continue
+        }
+        if existingSubdirs.contains(selectedDir) {
+            return selectedDir
+        }
+        print("pkgsinfo/\(selectedDir) does not exist or is empty. Use this directory? [y/N] ", terminator: "")
+        guard let answer = readLine() else {
+            // end of input
+            return nil
+        }
+        if answer.lowercased().hasPrefix("y") {
+            return selectedDir
         }
     }
 }
 
 /// Opens pkginfo list in the user's chosen editor.
-func editPkgInfoInExternalEditor(_ pkginfo: PlistDict) -> PlistDict {
+/// If `askFirst` is false, the user isn't asked whether they want to edit; the editor is just opened.
+func editPkgInfoInExternalEditor(_ pkginfo: PlistDict, askFirst: Bool = true) -> PlistDict {
     guard let editor = adminPref("editor") as? String, !editor.isEmpty else {
         return pkginfo
     }
-    print("Edit pkginfo before upload? [y/N]: ", terminator: "")
-    if let answer = readLine(),
-       answer.lowercased().hasPrefix("y")
-    {
+    var wantsToEdit = !askFirst
+    if askFirst {
+        print("Edit pkginfo before upload? [y/N]: ", terminator: "")
+        if let answer = readLine(),
+           answer.lowercased().hasPrefix("y")
+        {
+            wantsToEdit = true
+        }
+    }
+    if wantsToEdit {
         guard let tempDir = TempDir.shared.makeTempDir() else {
             printStderr("Could not get a temporary working directory")
             return pkginfo
@@ -636,8 +655,8 @@ func editPkgInfoInExternalEditor(_ pkginfo: PlistDict) -> PlistDict {
         }
         let name = pkginfo["name"] as? String ?? "pkginfo"
         let version = pkginfo["version"] as? String ?? ""
-        let ext = adminPref("pkginfo_extension") as? String ?? ""
-        let filename = "\(name)-\(version)\(ext)"
+        // (a '/' in the name would make the temp file path point into a nonexistent directory)
+        let filename = "\(name)-\(version)\(pkginfoFileExtension())".replacingOccurrences(of: "/", with: "_")
         let filePath = (tempDir as NSString).appendingPathComponent(filename)
         do {
             try writePlist(pkginfo, toFile: filePath)

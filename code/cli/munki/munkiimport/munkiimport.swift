@@ -230,10 +230,11 @@ struct MunkiImport: AsyncParsableCommand {
                 }
                 print()
                 if exactMatch {
-                    print("Import this item anyway? y/N] ", terminator: "")
-                    if let answer = readLine(),
-                       !answer.lowercased().hasPrefix("y")
-                    {
+                    print("Import this item anyway? [y/N] ", terminator: "")
+                    // anything other than yes (including end of input) means no
+                    guard let answer = readLine(),
+                          answer.lowercased().hasPrefix("y")
+                    else {
                         return
                     }
                 }
@@ -327,9 +328,10 @@ struct MunkiImport: AsyncParsableCommand {
 
             // Confirm import post-edit
             print("\nImport this item? [y/N] ", terminator: "")
-            if let answer = readLine(),
-               !answer.lowercased().hasPrefix("y")
-            {
+            // anything other than yes (including end of input) means no
+            guard let answer = readLine(),
+                  answer.lowercased().hasPrefix("y")
+            else {
                 return
             }
             // adjust subdir if needed
@@ -349,11 +351,29 @@ struct MunkiImport: AsyncParsableCommand {
                     // We aren't handling the case of alternate implementations
                     // of FileRepo-like repos.
                     let installerItemDirPath = (installerItemAbsPath as NSString).deletingLastPathComponent
-                    let startIndex = installerItemDirPath.index(installerItemDirPath.startIndex, offsetBy: repoPkgsDir.count)
-                    munkiImportOptions.subdirectory = String(installerItemDirPath[startIndex...])
+                    // (if the item is directly in the pkgs directory, the dir path is
+                    // shorter than repoPkgsDir and this gives an empty subdirectory)
+                    munkiImportOptions.subdirectory = String(installerItemDirPath.dropFirst(repoPkgsDir.count))
                 }
             }
-            munkiImportOptions.subdirectory = await promptForSubdirectory(repo, munkiImportOptions.subdirectory)
+            guard let selectedSubdirectory = await promptForSubdirectory(repo, munkiImportOptions.subdirectory) else {
+                // input ended before we got an answer; don't import without one
+                print()
+                printStderr("No subdirectory selected. Nothing was imported.")
+                throw ExitCode(1)
+            }
+            munkiImportOptions.subdirectory = selectedSubdirectory
+        }
+        // make sure we have usable values before we start uploading anything
+        if let reason = invalidPkginfoNameOrVersionReason(pkginfo) {
+            printStderr("ERROR: \(reason). Nothing was imported.")
+            throw ExitCode(1)
+        }
+        if let subdirectory = munkiImportOptions.subdirectory,
+           let reason = invalidSubdirectoryReason(subdirectory)
+        {
+            printStderr("ERROR: \(reason). Nothing was imported.")
+            throw ExitCode(1)
         }
         // if we have an icon, upload it
         if let iconPath = munkiImportOptions.iconPath,
@@ -430,6 +450,18 @@ struct MunkiImport: AsyncParsableCommand {
         // One last chance to edit the pkginfo
         if !munkiImportOptions.nointeractive {
             pkginfo = editPkgInfoInExternalEditor(pkginfo)
+            // the edits might have broken something we depend on to name files in the repo
+            while let reason = invalidPkginfoNameOrVersionReason(pkginfo) {
+                printStderr("ERROR: \(reason).")
+                print("Edit pkginfo again? [y/N]: ", terminator: "")
+                guard let answer = readLine(),
+                      answer.lowercased().hasPrefix("y")
+                else {
+                    printStderr("The pkginfo was not saved. Note: the installer item has already been copied to the repo.")
+                    throw ExitCode(1)
+                }
+                pkginfo = editPkgInfoInExternalEditor(pkginfo, askFirst: false)
+            }
         }
         // Now upload pkginfo
         var pkginfoPath = ""

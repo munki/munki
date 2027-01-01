@@ -40,6 +40,15 @@ func connectToRepo() throws -> Repo {
     return repo
 }
 
+/// Returns the shared repo connection, or throws ExitCode.failure if there isn't one.
+/// (The connection error has already been reported by connectToRepo)
+func sharedRepo() throws -> Repo {
+    guard let repo = RepoConnection.shared.repo else {
+        throw ExitCode.failure
+    }
+    return repo
+}
+
 /// A singleton class for our repo connection
 class RepoConnection {
     static var shared = RepoConnection()
@@ -47,6 +56,12 @@ class RepoConnection {
     var repo: Repo?
 
     private init() {
+        reconnect()
+    }
+
+    /// (Re)connects to the repo using the current preferences.
+    /// Errors are reported by connectToRepo; `repo` is nil if the connection failed.
+    func reconnect() {
         repo = try? connectToRepo()
     }
 }

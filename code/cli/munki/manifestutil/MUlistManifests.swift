@@ -43,9 +43,9 @@ extension ManifestUtil {
         var globString: String = ""
 
         func run() async throws {
-            guard let repo = RepoConnection.shared.repo, let manifestNames = await getManifestNames(repo: repo)
-            else {
-                return
+            let repo = try sharedRepo()
+            guard let manifestNames = await getManifestNames(repo: repo) else {
+                throw ExitCode.failure
             }
             if globString.isEmpty {
                 print(manifestNames.joined(separator: "\n"))

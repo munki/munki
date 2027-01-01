@@ -32,6 +32,8 @@ let EXIT_STATUS_INVALID_PARAMETERS: Int32 = 200
 let EXIT_STATUS_ROOT_REQUIRED: Int32 = 201
 
 let MSU_MAX_RUNTIME_SECS = 43200 // 12 hours
+/// longest we'll let a preflight, postflight or cleanup script run before giving up on it
+let MSU_SCRIPT_TIMEOUT_SECS = 600 // 10 minutes
 
 #if os(macOS)
     #if DEBUG
